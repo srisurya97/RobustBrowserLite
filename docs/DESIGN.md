@@ -111,4 +111,4 @@ a long Wikipedia article shows its first words after 2 seconds instead of 11.
 ## Inside RobustBoot
 `--framed`: RobustBoot draws the title, the border and the bar with back and home. `--paced`: two pictures in the file, so that one
 is drawn while the other is shown; 56 pictures a second when scrolling on a Redmi 4X. The words of both sides:
-[RobustBoot's add-on standard](https://github.com/srisurya97/RobustBoot/blob/main/docs/design/ADDONS.md).
+[RobustBoot's add-on standard](https://github.com/srisurya97/RobustBoot/blob/robustboot-mainline-7.4/docs/design/ADDONS.md).
