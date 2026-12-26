@@ -12,7 +12,7 @@ get() {   # name -> $V and the checked file $F
 unpack() { get "$1"; D=$W/src/$1-$V; [ -d "$D" ] || { mkdir "$D.new"; tar -xf "$F" -C "$D.new" --strip-components=1; mv "$D.new" "$D"; }; }
 SAFE="-fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE"
 CF="-ffunction-sections -fdata-sections $SAFE"; LD="-static-pie -Wl,--gc-sections,-z,relro,-z,now"
-WARN="-Wall -Wextra -Werror"
+WARN="-Wall -Wextra -Werror ${RBL_TELL:+-DLOCK_TELL}"
 
 # ---- the page part: QuickJS and our script as bytecode ----
 unpack quickjs; Q=$D
@@ -49,5 +49,6 @@ if [ ! -f $O/ok ]; then
 fi
 V=$W/view; rm -rf $V; mkdir -p $V; (cd $V && gcc $LF -D_GNU_SOURCE -Os $WARN -Wno-unused-function -c $S/src/view/*.c)
 gcc $LD -o $OUT/rbl-view $V/*.o $O/*.o -lm -lpthread
+gcc -static -O1 $WARN -D_GNU_SOURCE $S/tests/escape.c -o $OUT/escape     # for the tests only
 strip $OUT/rbl-{view,page,net}
 for f in rbl-view rbl-page rbl-net cert.pem; do printf '%-9s %8d bytes, %8d packed\n' $f $(stat -c %s $OUT/$f) $(gzip -9c $OUT/$f | wc -c); done

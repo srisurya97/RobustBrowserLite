@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests of the three parts, alone and together, with a small server of their own. No outside network needed."""
-import http.server, importlib.util, os, socket, struct, subprocess, sys, threading, time
+import ctypes, http.server, importlib.util, os, shutil, socket, struct, subprocess, sys, tempfile, threading, time
 HERE = os.path.dirname(os.path.abspath(__file__)); OUT = os.path.join(HERE, '..', 'out')
 spec = importlib.util.spec_from_file_location('host', os.path.join(HERE, '..', 'tools', 'host.py')); host = importlib.util.module_from_spec(spec); spec.loader.exec_module(host)
 NAMES = ['END', 'TITLE', 'BLOCK', 'TEXT', 'LINK', 'LINK_END', 'ANCHOR', 'FOLD', 'FOLD_END', 'BUTTON', 'CHECK', 'FIELD']
@@ -151,6 +151,13 @@ ok('scripts from outside, modules, fetch, text codes', p.shows('abcd3'), (p.text
 p = Page("""<p id=p></p><script>const l = [typeof std, typeof os, typeof __host, typeof require, typeof process, typeof bjson]; localStorage.a = 1; l.push(localStorage.a, document.cookie = 'a=b');
 for (const u of ['https://bank.example/', 'file:///x', '//other.example/']) try { history.pushState(0, '', u); l.push('moved'); } catch { l.push('kept'); } document.getElementById('p').textContent = l</script>""")
 ok('nothing of the system in reach, no foreign address shown', p.shows('undefined,undefined,undefined,undefined,undefined,undefined,1,a=b,kept,kept,kept') and not [x for x in p.got if x[0] == URL], (p.text(), p.err)); p.close()
+p = Page('''<p id=p></p><script type=module>const l = [], t = (n, f) => { try { const r = f(); l.push(n + (r === undefined ? '' : '=' + r)); } catch (e) { l.push(n + '!' + e.message); } };
+t('date', () => new Date(2026, 0, 2, 3).toISOString() + new Date().getTimezoneOffset()); t('text', () => new Date(0).toString().length > 9 && new Date(0).toLocaleString().length > 5 && Date.parse('26 Dec 2026') > 0);
+t('random', () => Math.random() < 1 && crypto.getRandomValues(new Uint8Array(9)).length); t('uuid', () => crypto.randomUUID().length);
+t('big', () => (3n ** 9999n).toString().length); t('memory', () => { let a = []; for (let i = 0; i < 40; i++) a = new Uint8Array(4 << 20); return a.length; }); t('sort', () => Array.from({length: 1e5}, () => Math.random()).sort()[0] < 1);
+t('regex', () => /(\\p{L}+)$/u.exec('ab é')[1]); t('deep', () => { const f = n => f(n + 1); try { f(0); } catch { return 'caught'; } }); t('clone', () => structuredClone({a: [1]}).a[0]); t('gc', () => { new FinalizationRegistry(() => 0).register({}, 1); return new WeakRef({}).deref() !== 0; });
+document.getElementById('p').textContent = l.join(' ');</script>'''); p.wait(lambda: 'gc' in p.text(), 20)
+ok('the engine lives under the lock, whatever a script uses', 'gc=true' in p.text() and '!' not in p.text() and 'date=2026-01-02T03:00:00.000Z0 ' in p.text() and p.p.poll() is None, (p.text(), p.err, p.p.poll())); p.close()
 p = Page('<p id=p>a</p><button id=b>x</button><script>for (let i = 0; i < 500; i++) setInterval(() => p.textContent = Math.random(), 0); b.onclick = () => document.title = "still here"</script>'.replace('p.t', 'document.getElementById("p").t').replace('b.on', 'document.getElementById("b").on'))
 time.sleep(2); k = len(p.docs()); p.tap('BUTTON', 'x'); ok('500 endless timers: taps still arrive, few new pictures', p.wait(lambda: p.title() == 'still here', 10) and k < 40, (k, p.title())); p.close()
 t = time.time(); p = Page('<p>first</p><script>for (;;);</script><script>document.title = "after"</script>', t=60); ok('an endless loop is stopped', p.wait(lambda: p.title() == 'after', 10) and 15 < time.time() - t < 45, (p.title(), time.time() - t)); p.close()
@@ -170,6 +177,45 @@ f, b = net(AT + '/to-file', '--own-ports'); ok('sent on to a file: refused', f[4
 f, b = net(AT + '/loop', '--own-ports'); ok('sent round in circles: ends', f[4] and S.seen.count('/loop') <= 11, f)
 f, b = net(AT + '/file', '--own-ports'); ok('a file is only named', f[2] == 'application/zip' and f[3] == '10000000' and not b, (f, len(b)))
 f, b = net(AT + '/big', '--own-ports'); ok('a page over 8 MiB is cut', len(b) <= 8 << 20 and f[4] == 'larger than 8 MiB', (len(b), f))
+
+# ---- the lock: what a part taken over by a page can still do ----
+def escape(part, what): r = subprocess.run([OUT + '/escape', part, what], capture_output=True, timeout=20); return r.returncode, r.stdout
+SIGSYS = -31; ok('the lock lets a part live', escape('page', 'nothing') == escape('net', 'nothing') == (0, b'OUT\n'), escape('page', 'nothing'))
+for what in ['read a file', 'read a file by ..', 'write a file', 'see processes', 'open a device', 'make a device', 'start a program', 'fork', 'make code', 'turn data into code', 'a socket', 'a raw socket', 'a kernel socket',
+             'become root', 'kill', 'watch another program', "read another's memory", 'mount', 'leave the root', 'a world of its own', 'io_uring', 'bpf', 'a file in memory', 'restart the phone', "adb's port"]:
+    r = escape('page', what); ok(f'page part, ended: {what}', r == (SIGSYS, b''), r)
+    if what in ('a socket', "adb's port"): continue
+    r = escape('net', what); ok(f'network part, ended or refused: {what}', r == (SIGSYS, b'') or (r == (1, b'no\n') and ('read' in what or 'see' in what or what == 'open a device')), r)
+abi = ctypes.CDLL(None, use_errno=True).syscall(444, None, 0, 1)
+if abi >= 4: r = escape('net', "adb's port"); ok("network part: adb's port", r == (1, b'no\n'), r)
+else: print("--   network part: adb's port: this kernel has no Landlock, only rbl-net's own check holds")
+p = Page('<p>x</p>'); st = open(f'/proc/{p.p.pid}/status').read()
+ok('the page part: own user, no rights, filter on, an empty root, no network', 'Uid:\t28101\t28101\t28101\t28101' in st and 'CapEff:\t0000000000000000' in st and 'CapBnd:\t0000000000000000' in st and 'NoNewPrivs:\t1' in st and 'Seccomp:\t2' in st
+   and os.listdir(f'/proc/{p.p.pid}/root/') == [] and 'eth0' not in open(f'/proc/{p.p.pid}/net/dev').read() and 'eth0' in open('/proc/net/dev').read() and sorted(os.listdir(f'/proc/{p.p.pid}/fd')) == ['0', '1', '2'], st); p.close()
+
+# ---- a page part that is no longer ours sends rubbish: the view must live ----
+fake = tempfile.mkdtemp()
+for f in ('rbl-view', 'rbl-net', 'cert.pem'): shutil.copy(f'{OUT}/{f}', fake)
+with open(fake + '/rbl-page', 'w') as f: f.write("""#!/usr/bin/python3 -I
+import os, random, struct, sys, time
+random.seed(int(open('%s/seed').read())); w = lambda b: os.write(1, b)
+os.read(0, 100)
+for _ in range(400):
+    t = random.choice([*range(12), 32, 33, 34, 35, 36, 77, 255]); s = random.choice([b'', b'x' * 30, bytes(random.randrange(256) for _ in range(40)), b'GET\\nhttp://[::1]:1/\\n\\n', '\u202e\U0001f600'.encode(), b'\\xf0\\x9f', b'a\\0b\\n\\n'])
+    n = len(s) if random.random() < .97 else random.choice([0, 1, 2**31, 2**32 - 1, 9 << 20])
+    w(struct.pack('<BBHIII', t, random.randrange(256), random.choice([0, 1, 6, 65535]), random.choice([0, 1, 5, 2**32 - 1]), n, 0) + s)
+w(bytes(16)); time.sleep(1)
+""" % fake)
+os.chmod(fake + '/rbl-page', 0o755); real, host.OUT = host.OUT, fake; dead = []
+for seed in range(40):
+    open(fake + '/seed', 'w').write(str(seed))
+    if seed % 10 == 0: v = host.View('--own-ports', AT + '/top')
+    else: v.say('go ' + AT + '/second')
+    time.sleep(.35); v.say('touch 300 400 1'); v.say('touch 300 400 0'); time.sleep(.05)
+    if v.p.poll() is not None: dead.append((seed, v.p.returncode)); v = host.View('--own-ports', AT + '/top')
+    if v.broken: dead.append((seed, 'broken letters'))
+    if seed % 10 == 9: v.say('quit'); v.p.wait(5)
+host.OUT = real; shutil.rmtree(fake); ok('the view lives through 40 pages of rubbish', not dead, dead); S.seen.clear(); began = time.time()
 
 # ---- all together ----
 v = host.View('--own-ports', AT + '/top'); ok('page on the screen', v.wait(lambda: v.pages == 1, 10) and v.title == 'top', v.title)

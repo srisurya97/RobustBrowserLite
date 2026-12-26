@@ -116,14 +116,25 @@ static bool pull(child *c) {
 }
 
 /* ---- showing a page ---- */
-static void say(const char *word, const char *s) {   /* one line: a title cannot start another */
+static int letter(const char *s) {   /* bytes of the UTF-8 letter here, 0 if it is none */
+    const unsigned char *u = (const unsigned char *)s;
+    int n = *u < 0x80 ? 1 : *u >= 0xc2 && *u < 0xe0 ? 2 : *u >= 0xe0 && *u < 0xf0 ? 3 : *u >= 0xf0 && *u < 0xf5 ? 4 : 0;
+    for (int k = 1; k < n; k++) if ((u[k] & 0xc0) != 0x80) return 0;
+    if ((*u == 0xe0 && u[1] < 0xa0) || (*u == 0xed && u[1] > 0x9f) || (*u == 0xf0 && u[1] < 0x90) || (*u == 0xf4 && u[1] > 0x8f)) return 0;
+    return n;
+}
+static void say(const char *word, const char *s) {   /* one line of whole letters: a title cannot start another */
     printf("%s ", word);
-    for (; *s; s++) if ((unsigned char)*s >= 0x20) putchar(*s);
+    for (int n; *s; s += n ? n : 1) if ((n = letter(s)) && (unsigned char)*s >= 0x20) fwrite(s, 1, (size_t)n, stdout);
     putchar('\n'); fflush(stdout);
 }
 static void title_fit(void);
 static void busy(bool on) { lv_obj_set_hidden(spin, !on); lv_obj_set_hidden(again, on); }
-static const char *host_of(const char *u) { const char *p = strstr(u, "://"); return p ? p + 3 : u; }
+static const char *host_of(const char *u) {   /* without what stands before an @: that is not the site */
+    const char *p = strstr(u, "://"), *a = p ? p + 3 : u, *e = a + strcspn(a, "/?#");
+    for (const char *q = a; q < e; q++) if (*q == '@') a = q + 1;
+    return a;
+}
 static void relayout(void) {
     doc_layout(&D, W);
     lv_obj_set_height(page, D.height > VIEW_H ? D.height : VIEW_H);

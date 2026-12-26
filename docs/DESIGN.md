@@ -23,8 +23,27 @@ A page from outside cannot ask for addresses in the network at home, and none ca
 only changes to addresses of the same site. One site's scripts can read other sites' public pages: without cookies they
 see only what everybody sees.
 
-**Today** `rbl-page` contains no code that opens files or connections, and `rbl-net` checks addresses after the name is looked up. **Step 3** makes the kernel hold them to it, for the case that a page breaks into its program: own user, no
-network and an empty root for `rbl-page`, a system call filter for both.
+## The lock
+`rbl-page` and `rbl-net` lock themselves in before they read a byte from outside (`src/lock.h`), for the case that a page
+finds a fault in one of them and takes it over. If a step fails, the part does not start.
+
+| | `rbl-page` | `rbl-net` |
+|---|---|---|
+| Files | an empty, read-only root | the same, with copies of `resolv.conf` and `hosts` |
+| Network | none: a network of its own with nothing in it | the device's |
+| User | 28101, no capabilities, no way to new ones | 28102, the same |
+| System calls | 21: memory, its pipes, the clock | about 60: also internet sockets, threads, reading files |
+| Programs, new machine code | never | never |
+
+A call that is not on the list ends the part at once. `tests/escape.c` locks itself in the same way and then tries to get out:
+files, devices, sockets, other programs, mounts, becoming root, restarting the phone.
+
+**What this does not cover.** `rbl-net` checks every address itself and refuses the device's own ports. A `rbl-net` that was taken over could
+skip that check. Against it stands Landlock (Linux 6.7 and later, if built in): only the web's usual ports can be reached, not adb's. On
+kernels without it this second wall is missing. A page on an unusual port does not open where Landlock is on. `rbl-view` runs with the host's rights; it
+gets only records, checks each one, and is tested with rubbish.
+
+It needs root to begin with, seccomp, and mount and network namespaces.
 
 ## The document
 What `rbl-page` hands over (`src/format.h`): records of a 16 byte head and text. Blocks (paragraph, heading, list item, code, quote,

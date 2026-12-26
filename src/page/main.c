@@ -1,5 +1,5 @@
 /* rbl-page: one page and its scripts, in a process of its own. It opens nothing and asks for nothing: no file, no network, no
- * other program. What it wants goes out on stdout as records (format.h), what it gets comes in on stdin. */
+ * other program, and the kernel holds it to that (lock.h). What it wants goes out on stdout as records (format.h), what it gets comes in on stdin. */
 #include <errno.h>
 #include <poll.h>
 #include <stdbool.h>
@@ -10,6 +10,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "../format.h"
+#include "../lock.h"
 #include "quickjs.h"
 
 #define TASK_MS 20000     /* processor time one piece of script may take */
@@ -222,6 +223,8 @@ int main(int argc, char **argv) {   /* argv[1]: MiB the page may use; the view k
     born = clock_ms(CLOCK_MONOTONIC);
     struct rlimit mem = {(most + 128) << 20, (most + 128) << 20};
     setrlimit(RLIMIT_DATA, &mem);
+    setenv("TZ", "UTC0", 1); tzset();     /* or the first Date would look for a time zone file; and a page need not know where the phone is */
+    lock_page();
     if (!(rt = JS_NewRuntime()) || !(cx = JS_NewContext(rt))) return 3;
     JS_SetMemoryLimit(rt, most << 20);
     JS_SetMaxStackSize(rt, 4u << 20);

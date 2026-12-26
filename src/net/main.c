@@ -13,6 +13,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 #include "../format.h"
+#include "../lock.h"
 
 #define MAX_BODY (8u << 20)
 typedef struct { CURL *h; uint32_t id; bool script, refused, file; struct curl_slist *send; char *post, *head, *body; size_t nhead, nbody, cbody; } job;
@@ -20,7 +21,7 @@ static CURLM *multi;
 static bool own_ok, home_ok;          /* home_ok: the page itself is from the network at home */
 static int running;
 static char agent[128];
-static const char *ca = "/etc/ssl/cert.pem";
+static struct curl_blob ca;
 
 static void out(const void *p, size_t n) {
     for (const char *s = p; n;) {
@@ -132,7 +133,7 @@ static void start(const rbl_rec *r, char *s) {   /* s: "METHOD\naddress\nName: v
     curl_easy_setopt(c, CURLOPT_MAXREDIRS, 10L);
     curl_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "");
     curl_easy_setopt(c, CURLOPT_USERAGENT, agent);
-    curl_easy_setopt(c, CURLOPT_CAINFO, ca);
+    curl_easy_setopt(c, CURLOPT_CAINFO_BLOB, &ca);
     curl_easy_setopt(c, CURLOPT_PROXY, "");
     curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 15L);
@@ -153,12 +154,27 @@ static void start(const rbl_rec *r, char *s) {   /* s: "METHOD\naddress\nName: v
     if (curl_multi_add_handle(multi, c)) { answer(j, "not started"); end(j); return; }
     running++;
 }
+static bool certificates(const char *path) {   /* into memory: after the lock there are no files */
+    struct stat st;
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    char *m = fd >= 0 && !fstat(fd, &st) && st.st_size > 0 && st.st_size < 4 << 20 ? malloc((size_t)st.st_size + 1) : NULL;
+    size_t n = 0;
+    for (ssize_t k; m && n < (size_t)st.st_size && (k = read(fd, m + n, (size_t)st.st_size - n)) > 0;) n += (size_t)k;
+    if (fd >= 0) close(fd);
+    if (!m || !n) return false;
+    m[n] = 0;
+    ca = (struct curl_blob){m, n + 1, CURL_BLOB_NOCOPY};     /* Mbed TLS wants the zero counted */
+    return true;
+}
 int main(int argc, char **argv) {
+    const char *file = "/etc/ssl/cert.pem";
     for (int i = 1; i < argc; i++) {
-        if (!strcmp(argv[i], "--ca") && i + 1 < argc) ca = argv[++i];
+        if (!strcmp(argv[i], "--ca") && i + 1 < argc) file = argv[++i];
         else if (!strcmp(argv[i], "--own-ports")) own_ok = true;   /* the tests' server */
     }
     snprintf(agent, sizeof agent, "Mozilla/5.0 (Linux; Mobile) RobustBrowserLite/%s", RBL_VERSION);
+    if (!certificates(file)) { fprintf(stderr, "no certificates: %s\n", file); return 3; }
+    lock_net(own_ok);
     curl_global_init(CURL_GLOBAL_DEFAULT);
     if (!(multi = curl_multi_init())) return 3;
     curl_multi_setopt(multi, CURLMOPT_MAX_TOTAL_CONNECTIONS, 8L);

@@ -17,12 +17,14 @@ class View:
     def __init__(self, *args):
         self.f = '/dev/shm/rbl-frame-%d' % os.getpid()
         self.p = subprocess.Popen([os.path.join(OUT, 'rbl-view'), '--frame', self.f, '--size', f'{W}x{H}', '--ca', os.path.join(OUT, 'cert.pem'), *args],
-                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE); self.broken = False
         self.n = self.pages = self.readys = 0; self.asks = []; self.edits = []; self.title = ''; self.c = threading.Condition()
         threading.Thread(target=self.listen, daemon=True).start()
 
     def listen(self):
         for l in self.p.stdout:
+            try: l = l.decode()
+            except UnicodeDecodeError: self.broken = True; continue
             w, _, r = l.rstrip('\n').partition(' ')
             with self.c:
                 if w == 'frame': self.n += 1
@@ -33,7 +35,7 @@ class View:
                 self.c.notify_all()
 
     def say(self, s):
-        self.p.stdin.write(s.replace('\n', ' ') + '\n'); self.p.stdin.flush()
+        self.p.stdin.write((s.replace('\n', ' ') + '\n').encode()); self.p.stdin.flush()
 
     def wait(self, ok, t):
         with self.c: return self.c.wait_for(ok, t)
@@ -51,14 +53,14 @@ class View:
         return b'\x89PNG\r\n\x1a\n' + part(b'IHDR', struct.pack('>IIBBBBB', W, H, 8, 2, 0, 0, 0)) + part(b'IDAT', zlib.compress(bytes(rows), level)) + part(b'IEND', b'')
 
     def memory(self):   # MiB now: the three parts together, by what each really holds
-        n = 0; self.parts = {}
+        n = 0; parts = {}
         for d in filter(str.isdigit, os.listdir('/proc')):
             try:
                 if os.path.basename(os.readlink(f'/proc/{d}/exe')).startswith('rbl-'):
                     k = next(int(l.split()[1]) for l in open(f'/proc/{d}/smaps_rollup') if l.startswith('Pss:')); n += k
-                    self.parts[os.path.basename(os.readlink(f'/proc/{d}/exe'))[4:]] = k // 1024
+                    parts[os.path.basename(os.readlink(f'/proc/{d}/exe'))[4:]] = k // 1024
             except (OSError, StopIteration): pass
-        return n / 1024
+        self.parts = parts; return n / 1024
 
 
 def shot(out, url, *words):
@@ -84,6 +86,7 @@ def shot(out, url, *words):
         else: v.say(w)
         v.settle()
     open(out, 'wb').write(v.png(9)); now = v.memory(); v.say('quit')
+    if 'page' not in v.parts: print('THE PAGE PART HAS ENDED')
     print(f'{t1:.1f} s to the first text, {t2:.1f} s to all, {peak[0]:.0f} MiB at most, {now:.0f} MiB when shown {v.parts}: {v.title}')
 
 

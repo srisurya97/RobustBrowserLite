@@ -19,11 +19,11 @@ tables and links, in RobustBoot's own look.
 |---|---|
 | 1. Pages with text, links, lists, tables, code; back, reload, folded menus | done |
 | 2. The pages' own JavaScript, buttons, tick boxes, choices, forms | done: the download pages of LineageOS, GitHub, SourceForge and crDroid show their files |
-| 3. The sandbox: each part locked in by the kernel | next |
-| 4. Downloads with resume and checksum, pictures | |
+| 3. The sandbox: the parts that meet a site are locked in by the kernel | done |
+| 4. Downloads with resume and checksum, pictures | next |
 | 5. On the phone, as RobustBoot's first add-on | |
 
-It runs on a computer so far, not in RobustBoot. **Until step 3 the parts are separate programs, but nothing locks them in yet.**
+It runs on a computer so far, not in RobustBoot.
 
 ## Try it
 On an arm64 computer with Docker (a Mac with Apple's chip):
@@ -34,7 +34,7 @@ tests/run.sh          the tests
 ```
 
 ## How it works
-Three programs, so that a site's code never meets the network, the files or the screen: [docs/DESIGN.md](docs/DESIGN.md).
+Three programs, so that a site's code never meets the network, the files or the screen, and the kernel ends the one that tries: [docs/DESIGN.md](docs/DESIGN.md).
 
 ## What it will not do
 Signing in (it keeps no cookies), video, large web apps, sites that check for robots, the exact design of a page. Its letters are Latin ones: other scripts show as boxes.
