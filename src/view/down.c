@@ -393,7 +393,7 @@ static void show_list(void) {
     list = box(lv_screen_active(), TH.bg, 0, 0, 0, W, H - NAV);
     lv_obj_set_clickable(list, true);
     lv_obj_set_pos(text(list, "downloads", F_HEAD, TH.text), PAD, 12 + (76 - F_HEAD->line_height) / 2);
-    lv_obj_t *in = box(list, TH.bg, 0, 0, TOP, W, H - NAV - TOP);
+    lv_obj_t *in = box(list, TH.bg, 0, 0, HEAD_H, W, H - NAV - HEAD_H);
     lv_obj_set_scrollable(in, true); lv_obj_set_scroll_dir(in, LV_DIR_VER);
     int y = 0, w = W - 2 * PAD;
     for (int i = MOST - 1; i >= 0; i--) {

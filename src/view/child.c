@@ -1,6 +1,7 @@
 /* child.c: starting the locked parts and talking to them in records */
 #include <errno.h>
 #include <fcntl.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,6 +11,23 @@
 #include "view.h"
 
 char app_dir[512];
+/* where a phone's cores are of two kinds: the fast ones (Linux gives each a capacity). A page is one long piece of work */
+static void on_fast_cores(void) {
+    cpu_set_t s;
+    int most = 0, n = 0, all = 0;
+    CPU_ZERO(&s);
+    for (int i = 0; i < 64; i++) {
+        char p[64], v[16] = "";
+        snprintf(p, sizeof p, "/sys/devices/system/cpu/cpu%d/cpu_capacity", i);
+        int f = open(p, O_RDONLY | O_CLOEXEC), c = f >= 0 && read(f, v, sizeof v - 1) > 0 ? atoi(v) : 0;
+        if (f >= 0) close(f);
+        if (!c) continue;
+        all++;
+        if (c > most) { most = c; n = 0; CPU_ZERO(&s); }
+        if (c == most) { CPU_SET(i, &s); n++; }
+    }
+    if (n >= 2 && n < all && sched_setaffinity(0, sizeof s, &s)) {}
+}
 void child_end(child *c) {
     if (c->in >= 0) close(c->in);
     if (c->out >= 0) close(c->out);
@@ -31,6 +49,7 @@ void child_start(child *c, const char *name, char *const args[], int file) {
         /* the host's own work goes first, and if the memory ends it is these programs that go */
         int o = open("/proc/self/oom_score_adj", O_WRONLY | O_CLOEXEC);
         if (o < 0 || write(o, "700", 3) != 3 || nice(5) == -1) {}
+        if (!strcmp(name, "rbl-page")) on_fast_cores();
         execve(path, args, env);
         _exit(127);
     }

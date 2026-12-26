@@ -37,6 +37,7 @@ export function flatten(P, emit) {
     function foldStart(name) { closeLink(); folded = true; fold = name; }
     function foldEnd() { closeLink(); if (fold === null) emit(FOLD_END, 0, 0, 0, ''); fold = null; folded = false; open(PARA); }
     function closeLink() { if (linkOpen) { emit(LINK_END, 0, 0, 0, ''); linkOpen = false; touching = sent; } }
+    const counted = new WeakMap();    // list -> [its last counted item, that one's number]
     let item = 0;                     // inside a list item: its further blocks stand under it
     function open(kind, level = 0, number = 0) {
         if (kind === PARA && item) { kind = ITEM; level = item; number = -1; }
@@ -232,7 +233,7 @@ export function flatten(P, emit) {
         else if (tag === 'pre') { open(PRE); kids(e, style, depth); }
         else if (tag === 'li') {
             const ol = e.parentNode?.localName === 'ol'; let k = 0;
-            if (ol) for (let p = e; p; p = p.previousElementSibling) if (p.localName === 'li') k++;
+            if (ol) { const [to, n] = counted.get(e.parentNode) ?? [null, 0]; for (let p = e; p && p !== to; p = p.previousElementSibling) if (p.localName === 'li') k++; k += n; counted.set(e.parentNode, [e, k]); }
             const was = item; item = 0; open(ITEM, Math.max(1, depth), k); item = Math.max(1, depth); kids(e, style, depth); item = was;
         }
         else if (tag === 'ul' || tag === 'ol' || tag === 'menu') { open(PARA); kids(e, style, depth + 1); }

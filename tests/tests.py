@@ -166,6 +166,11 @@ const $ = i => document.getElementById(i), say = s => $('p').textContent = s; le
 $('b').onclick = () => say('pressed ' + ++n); $('c').onchange = () => say('ticked ' + $('c').checked + document.querySelectorAll('input:checked').length);
 $('l').addEventListener('click', e => { e.preventDefault(); say('link taken'); }); $('q').oninput = e => say('typed ' + e.target.value);
 $('d').ontoggle = () => say('fold ' + $('d').open);</script>"""
+p = Page('<div id=a>folded</div><div id=b>gone</div><script>document.getElementById("a").hidden = "until-found"; document.getElementById("b").hidden = true</script>'); ok('folded until found: shown', p.wait(lambda: 'gone' not in p.text()) and 'folded' in p.text(), p.text()); p.close()
+LONG = '<title>long</title><p>first words <button>no</button><main><p id=p>old</p><ol>' + '<li>item of a long list, with a <a href="/x">link</a></li>' * 6000 + '</ol><p>last words</main><script>document.getElementById("p").textContent = "new"</script>'
+p = Page(LONG); p.shows('new'); d = p.docs(); n = [x[3] for x in d[-1] if x[0] == 'BLOCK' and x[1] == 2]; say = lambda r: ''.join(x[4] for x in r if x[0] == 'TEXT')
+ok('a long page: its beginning first', len(d) > 1 and 'old' in say(d[0]) and 'last words' not in say(d[0]) and not [x for x in d[0] if x[0] == 'BUTTON'], [len(x) for x in d])
+ok('then all of it', 'new' in say(d[-1]) and 'last words' in say(d[-1]) and n == list(range(1, 6001)), (n[:3], n[-3:])); p.close()
 p = Page(JS); ok('a script changes the page', p.shows('new') and 'old' not in p.text(), p.text())
 p.tap('BUTTON', 'press'); one = p.shows('pressed 1'); p.tap('BUTTON', 'press'); ok('a button', one and p.shows('pressed 2'), p.text())
 p.tap('CHECK'); ok('a tick box, and what selectors say of it', p.shows('ticked true1') and [x[1] for x in p.docs()[-1] if x[0] == 'CHECK'] == [1], p.text())
@@ -277,6 +282,8 @@ r, o = page('''<img src=a.png width=300 height=200 alt=one><img src=b.svg alt=tw
 ok('which pictures, and which of their sizes', P == [['300 200', 'https://site.example/dir/a.png', 'one'], ['0 0', 'https://site.example/dir/c.jpg', ''], ['0 0', 'https://site.example/dir/d2.webp', ''], ['0 0', 'https://site.example/dir/e.png', 'label']] and all(w in ''.join(x[4] for x in o if x[0] == 'TEXT') for w in ('two', 'icon', 'js', 'file')), P)
 
 # ---- all together ----
+v = host.View('--own-ports', '--paced', '--framed', AT + '/top'); v.wait(lambda: v.title == 'top', 10); time.sleep(1); n = v.n; v.say('go ' + AT + '/second'); time.sleep(.1); v.say('shown'); v.wait(lambda: v.title == 'second', 10)
+ok('two pictures, one after the other', n and os.path.getsize(v.f) == 720 * 1280 * 8, (n, os.path.getsize(v.f))); v.say('back'); v.wait(lambda: v.title == 'top', 10); ok('back on the first page leads home', not v.homes and (v.say('back') or v.wait(lambda: v.homes, 5)), v.homes); v.p.kill(); v.p.wait()
 v = host.View('--own-ports', AT + '/top'); ok('page on the screen', v.wait(lambda: v.pages == 1, 10) and v.title == 'top', v.title)
 def text_of():   # the page's own part of the picture, without the scroll bar at its right
     b = open(v.f, 'rb').read(); return b''.join(b[y * host.W * 4:y * host.W * 4 + 680 * 4] for y in range(200, 1160))

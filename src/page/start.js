@@ -3,7 +3,7 @@
 import './shims.js';
 import 'core-js/web/url';
 import 'core-js/web/url-search-params';
-import {setup} from './window.js';
+import {setup, glance} from './window.js';
 import {scripts} from './scripts.js';
 import {flatten} from './flatten.js';
 
@@ -20,13 +20,17 @@ host.on = {
     open(url, html) {
         // an element takes about 550 bytes: of a page that would fill the memory only the beginning is read
         for (let i = -1, n = host.most * 950; (i = html.indexOf('<', i + 1)) >= 0;) if (!n--) { html = html.slice(0, i); break; }
+        if (html.length > 250000) try {   // long: its beginning first, from where its main part starts
+            const m = html.search(/<(main|article)[\s>]|<[a-z]+[^<>]*\srole="?main/i), at = (m > 0 && m < 200000 ? m : 0) + 80000;
+            flatten(glance(url, html.slice(0, html.lastIndexOf('<', at))), host.emit); host.commit();
+        } catch { host.drop(); }
         P = setup(host, url, html);
         const ids = new WeakMap(), byId = new Map(); let n = 0;
         P.id = e => { if (!ids.has(e)) { ids.set(e, ++n); byId.set(n, new WeakRef(e)); } return ids.get(e); };
         P.byId = i => byId.get(i)?.deref(); P.opened = new Set();
         const start = scripts(host, P);
         send(); loading(true);
-        let done = false; const end = () => { if (done) return; done = true; stale = true; loading(false); };
+        let done = false; const end = () => { if (done) return; done = true; stale = true; cost = 0; loading(false); };   // what the scripts made of it is shown at once
         start().catch(P.report).then(function wait() { P.waiting() ? setTimeout(wait, 100) : end(); });
         setTimeout(end, 30000);
     },

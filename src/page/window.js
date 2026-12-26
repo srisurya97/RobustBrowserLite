@@ -21,6 +21,15 @@ for (const l of `Area area|Audio audio|Base base|Body body|BR br|DList dl|Data d
     if (C) registerHTMLClass(tags.filter(t => !htmlClasses.has(t)), C);
 }
 
+const wrap = s => /<html[\s>]/i.test(s) ? s : '<!DOCTYPE html><html><head></head><body>' + s + '</body></html>';
+// only to look at: the beginning of a long page, shown while all of it is read. No scripts, nothing in it can be pressed but its links
+export const glance = (href, html) => {
+    const {document} = parseHTML(wrap(html)), b = document.querySelector('base[href]')?.getAttribute('href'); let base = href;
+    if (b) try { base = new URL(b, href).href; } catch {}
+    for (const e of document.querySelectorAll('input,select,textarea,button')) e.remove();
+    return {document, base: () => base, address: () => href, listens: () => false, id: () => 0};
+};
+
 export const setup = (host, href, html) => {
     const log = host.log;
     // ---- timers ----
@@ -122,7 +131,6 @@ export const setup = (host, href, html) => {
     class AbortController { signal = new AbortSignal(); abort(r) { if (this.signal.aborted) return; this.signal.aborted = true; this.signal.reason = r ?? new DOMException('stopped', 'AbortError'); this.signal.dispatchEvent(new Event('abort')); } }
 
     // ---- the document ----
-    const wrap = s => /<html[\s>]/i.test(s) ? s : '<!DOCTYPE html><html><head></head><body>' + s + '</body></html>';
     const dom = parseHTML(wrap(html)), document = dom.document, L = dom.window;
     const none = () => {}, ElementP = L.HTMLElement.prototype, define = (o, k, get, set = none) => Object.defineProperty(o, k, {get, set, configurable: true, enumerable: true});
     for (let p = ElementP; p; p = Object.getPrototypeOf(p)) if (Object.hasOwn(p, 'dispatchEvent')) Object.assign(p, {addEventListener(t, f, o) { add(this, t, f, o); }, removeEventListener(t, f, o) { remove(this, t, f, o); }, dispatchEvent(e) { return send(this, e, W); }});
@@ -209,7 +217,7 @@ export const setup = (host, href, html) => {
     define(ElementP, 'offsetParent', function () { return this.parentElement; });
     define(ElementP, 'innerText', function () { return this.textContent; }, function (v) { this.textContent = v; });
     Object.defineProperty(L.HTMLElement, 'observedAttributes', {value: [], writable: true, configurable: true});   // pages set their own
-    if (!('hidden' in ElementP)) define(ElementP, 'hidden', function () { return this.hasAttribute('hidden'); }, function (v) { this.toggleAttribute('hidden', !!v); });
+    for (let p = ElementP; p; p = Object.getPrototypeOf(p)) if (p === ElementP || Object.hasOwn(p, 'hidden')) define(p, 'hidden', function () { return this.getAttribute('hidden') === 'until-found' ? 'until-found' : this.hasAttribute('hidden'); }, function (v) { v === 'until-found' ? this.setAttribute('hidden', v) : this.toggleAttribute('hidden', !!v); });
 
     // ---- the address and the steps back ----
     const at = new URL(href); let state = null, steps = 1;
@@ -238,6 +246,7 @@ export const setup = (host, href, html) => {
     put('write', (...s) => { const t = create('template'); t.innerHTML = s.join(''); const f = [...t.childNodes]; if (running?.parentNode) for (const n of f) running.parentNode.insertBefore(n, running); else document.body?.append(...f); }); put('writeln', (...s) => document.write(...s, '\n'));
     put('implementation', {createHTMLDocument: t => newDocument('', t), hasFeature: () => true, createDocument: () => newDocument('')});
     put('importNode', (n, deep) => n.cloneNode(deep)); put('adoptNode', n => { n.remove?.(); return n; });
+    for (const o of [document, ElementP]) if (!('onbeforematch' in o)) define(o, 'onbeforematch', () => null);   // what is folded "until found" is shown here (flatten.js)
     if (!document.querySelector) throw new Error('no document');
 
     // ---- the window's own names ----

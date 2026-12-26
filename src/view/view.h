@@ -9,10 +9,9 @@
 #include "../format.h"
 
 #define URL_MAX_LEN 4096
-#define PAD 32                  /* RobustBoot's screens: the edges, the row at the top, the bar at the bottom */
-#define TOP 88
+extern int PAD, TOP, NAV;       /* the edges, the row at the top, the bar at the bottom: as RobustBoot's screens, or none of them inside a frame (--framed) */
+#define HEAD_H 88               /* a heading's row */
 #define ADDR 88
-#define NAV 116
 
 /* child.c: records in, records out */
 typedef struct { pid_t pid; int in, out; char *q; size_t nq, sent, cq; char *got; size_t ngot, cap; } child;

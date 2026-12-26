@@ -1,7 +1,7 @@
 /* rbl-view: the browser's screen, and the part that starts the other two. It draws and reads touches; a site's code and
  * text reach it only as the records of format.h. docs/DESIGN.md has the whole picture.
  *
- *   rbl-view --frame <file> [--size 720x1280] [--white] [--accent a6b85c] [--ca file] [--own-ports] [--downloads folder] [address]
+ *   rbl-view --frame <file> [--size 720x1280] [--white] [--accent a6b85c] [--ca file] [--own-ports] [--downloads folder] [--paced] [--framed] [address]
  * The picture is in <file>, 4 bytes a pixel (blue, green, red, nothing). Words on stdin and stdout, a line each:
  *   in:  touch <x> <y> <0|1>   go <address>   type <field> <words>   back   reload   downloads <folder>   quit
  *        hide                  another screen of the host is shown: pages and downloads go on, nothing is drawn
@@ -36,8 +36,9 @@ LV_FONT_DECLARE(rb_font_reg_32)
 #define VIEW_Y (TOP + ADDR + 14)
 #define VIEW_H (H - VIEW_Y - NAV - taken)
 
-int W = 720, H = 1280;
-char ca[512] = "/etc/ssl/cert.pem";
+int W = 720, H = 1280, PAD = 32, TOP = 88, NAV = 116;
+static bool framed;               /* the host draws the title, the border and the bar with back and home around it */
+char ca[512];                    /* whom to trust: beside the programs, or --ca */
 bool own_ports;
 static int taken;
 static bool changed;
@@ -97,10 +98,12 @@ static void near_pictures(void) {
     for (uint32_t i = 0; i < D.npic; i++) { image *p = &D.pics[i]; pic_far(p->s, p->len, p->y > top + VIEW_H ? p->y - top - VIEW_H : p->y + p->h < top ? top - p->y - p->h : 0); }
 }
 static void to_y(int32_t y) { lv_obj_update_layout(view); lv_obj_scroll_to_y(view, y < 0 ? 0 : y, LV_ANIM_OFF); }
-static void anchor(const char *id) {
+static bool anchor(const char *id) {
     int32_t y = doc_anchor(&D, id);
     if (y >= 0) to_y(y);
+    return y >= 0;
 }
+static bool sought;  /* the place the address names (#...) is still to be found */
 static bool newer;   /* this page was shown before: it has changed itself */
 static uint32_t npage;
 static void show(char *mem, size_t len) {
@@ -117,7 +120,8 @@ static void show(char *mem, size_t len) {
     title_fit();
     if (!newer || strcmp(t, last)) { snprintf(last, sizeof last, "%s", t); say("page", t); }
     char *h = strchr(now, '#');
-    if (!newer) { to_y(going_back ? back_y : 0); if (h && !going_back) anchor(h + 1); }
+    if (!newer) { to_y(going_back ? back_y : 0); sought = h && !going_back && !anchor(h + 1); }
+    else if (sought && h && !finger_moved) sought = !anchor(h + 1);
     else if (going_back && lv_obj_get_scroll_y(view) < back_y && !finger_moved) to_y(back_y);   /* what stood there has come */
     newer = true;
 }
@@ -376,6 +380,13 @@ static bool narrow(lv_layer_t *l, const lv_area_t *clip, const lv_area_t *a) {  
     l->_clip_area = c;
     return true;
 }
+static int32_t wide(const char *s, uint32_t n) {   /* a button's words */
+    char b[256];
+    lv_point_t z;
+    snprintf(b, sizeof b, "%.*s", (int)n, s);
+    lv_text_get_size(&z, b, F_ROW, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    return z.x;
+}
 static void draw_page(lv_event_t *e) {
     lv_layer_t *l = lv_event_get_layer(e);
     lv_area_t o, clip = l->_clip_area;
@@ -429,7 +440,14 @@ static void draw_page(lv_event_t *e) {
         rd.bg_color = lv_color_hex(t->r->type == R_FIELD ? TH.card : main_one ? TH.accent : TH.raised);
         lv_draw_rect(l, &rd, &a);
         ld.font = F_ROW; ld.color = lv_color_hex(main_one ? th_on(TH.accent) : t->r->a == 1 && t->r->type == R_BUTTON ? TH.muted : TH.text);
-        if (t->r->type == R_BUTTON) { ld.text = t->s; ld.text_length = t->r->len; lv_area_t c = a; if (narrow(l, &clip, &c)) lv_draw_label(l, &ld, &(lv_area_t){a.x1 + 24, a.y1 + 20, a.x2 + 400, a.y2}); l->_clip_area = clip; continue; }
+        if (t->r->type == R_BUTTON) {
+            uint32_t n = t->r->len; bool cut = false;
+            while (n && 48 + wide(t->s, n) + (cut ? lv_font_get_glyph_width(F_ROW, 0x2026, 0) : 0) > t->w + 2) { cut = true; do n--; while (n && (t->s[n] & 0xc0) == 0x80); }
+            ld.text = t->s; ld.text_length = n;
+            lv_draw_label(l, &ld, &(lv_area_t){a.x1 + 24, a.y1 + 20, a.x2 + 400, a.y2});
+            if (cut) { int32_t x = a.x1 + 24 + wide(t->s, n); ld.text = "\xE2\x80\xA6"; ld.text_length = 3; lv_draw_label(l, &ld, &(lv_area_t){x, a.y1 + 20, x + 60, a.y2}); }
+            continue;
+        }
         const char *nl = memchr(t->s, '\n', t->r->len);
         uint32_t nv = t->r->len - (uint32_t)(nl + 1 - t->s);
         static const char STARS[] = "****************";
@@ -569,6 +587,7 @@ static void screen(void) {
     lv_obj_set_scrollable(s, false);
     title_l = text(s, "browser", F_HEAD, TH.text);
     title_fit();
+    lv_obj_set_hidden(title_l, framed);
 
     b = box(s, TH.card, R_TILE, PAD, TOP, W - 2 * PAD, ADDR);
     lv_obj_set_style_border_width(b, 2, 0);
@@ -597,7 +616,7 @@ static void screen(void) {
     lv_obj_set_scroll_dir(view, LV_DIR_VER);
     lv_obj_set_style_width(view, 6, LV_PART_SCROLLBAR);
     lv_obj_set_style_radius(view, 3, LV_PART_SCROLLBAR);
-    lv_obj_set_style_pad_right(view, 10, LV_PART_SCROLLBAR);
+    lv_obj_set_style_pad_right(view, framed ? 2 : 10, LV_PART_SCROLLBAR);
     lv_obj_set_style_bg_color(view, lv_color_hex(TH.muted), LV_PART_SCROLLBAR);
     lv_obj_set_style_bg_opa(view, LV_OPA_50, LV_PART_SCROLLBAR);
     page = box(view, TH.bg, 0, 0, 0, W, VIEW_H);
@@ -605,6 +624,7 @@ static void screen(void) {
     lv_obj_add_event_cb(page, draw_page, LV_EVENT_DRAW_MAIN_END, NULL);
     lv_obj_add_event_cb(page, tap_page, LV_EVENT_SHORT_CLICKED, NULL);
 
+    if (framed) return;
     int w = (W - 2 * PAD - 20) / 2;
     b = box(s, TH.raised, R_TILE, PAD, H - NAV + 14, w, 88);
     lv_obj_center(text(b, LV_SYMBOL_LEFT "  back", F_BIG, TH.text));
@@ -627,9 +647,12 @@ static void touch_read(lv_indev_t *i, lv_indev_data_t *d) {
     d->point.x = finger.x; d->point.y = finger.y;
     d->state = finger.down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
 }
-static void flush(lv_display_t *d, const lv_area_t *a, uint8_t *p) { (void)a; (void)p; if (lv_display_flush_is_last(d)) changed = true; lv_display_flush_ready(d); }
+static uint8_t *picture;     /* what was drawn last: of two pictures when the host is waited for */
+static void flush(lv_display_t *d, const lv_area_t *a, uint8_t *p) { (void)a; if (lv_display_flush_is_last(d)) { changed = true; picture = p; } lv_display_flush_ready(d); }
 static uint32_t ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint32_t)(t.tv_sec * 1000 + t.tv_nsec / 1000000); }
-static bool hidden;
+static bool hidden, paced;   /* paced: two pictures in the file, one after the other: "frame 0", "frame 1". While the host shows one the next is drawn
+                                into the other, and is only told when the host has said "shown": it never shows half of one */
+static uint32_t given;       /* when the picture was given to the host; 0: it has shown it */
 static bool word(char *l, lv_indev_t *in) {
     int x, y, d;
     if (sscanf(l, "touch %d %d %d", &x, &y, &d) == 3) { finger.x = x; finger.y = y; finger.down = d; lv_indev_read(in); }
@@ -640,9 +663,10 @@ static bool word(char *l, lv_indev_t *in) {
         if (doc_field(&D, (uint32_t)id)) { finger_moved = true; jumps = 0; tell_to(&pg, M_TYPE, 0, (uint32_t)id, w, strlen(w)); }
     }
     else if (!strncmp(l, "downloads ", 10)) down_folder(l + 10);
-    else if (!strcmp(l, "back")) { if (!down_back()) back(); }
+    else if (!strcmp(l, "back")) { if (!down_back()) { if (framed && !nhist) say("home", ""); else back(); } }
     else if (!strcmp(l, "hide")) { hidden = true; finger.down = false; lv_indev_read(in); down_hide(true); }
     else if (!strcmp(l, "show")) { hidden = false; down_hide(false); lv_obj_invalidate(lv_screen_active()); }
+    else if (!strcmp(l, "shown")) given = 0;
     else if (!strcmp(l, "release")) down_release();
     else if (!strcmp(l, "reload")) reload();
     else if (!strcmp(l, "quit")) return false;
@@ -655,30 +679,35 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         bool more = i + 1 < argc;
         if (!strcmp(argv[i], "--frame") && more) frame = argv[++i];
-        else if (!strcmp(argv[i], "--size") && more) { if (sscanf(argv[++i], "%dx%d", &W, &H) != 2 || W < 320 || H < 480 || W > 4096 || H > 4096) return 2; }
+        else if (!strcmp(argv[i], "--size") && more) { if (sscanf(argv[++i], "%dx%d", &W, &H) != 2 || W < 320 || H < 300 || W > 4096 || H > 4096) return 2; }
         else if (!strcmp(argv[i], "--accent") && more) accent = (uint32_t)strtoul(argv[++i], NULL, 16) & 0xffffff;
         else if (!strcmp(argv[i], "--ca") && more) snprintf(ca, sizeof ca, "%s", argv[++i]);
         else if (!strcmp(argv[i], "--downloads") && more) down_folder(argv[++i]);
         else if (!strcmp(argv[i], "--white")) white = true;
         else if (!strcmp(argv[i], "--own-ports")) own_ports = true;
+        else if (!strcmp(argv[i], "--paced")) paced = true;
+        else if (!strcmp(argv[i], "--framed")) { framed = true; PAD = 12; TOP = 6; NAV = 0; }
         else if (*argv[i] != '-') first = argv[i];
         else { fprintf(stderr, "unknown: %s\n", argv[i]); return 2; }
     }
     ssize_t n = readlink("/proc/self/exe", app_dir, sizeof app_dir - 1);
     if (n <= 0 || !strrchr(app_dir, '/')) return 3;
     *strrchr(app_dir, '/') = 0;
+    if (!*ca) snprintf(ca, sizeof ca, "%.490s/cert.pem", app_dir);
     signal(SIGPIPE, SIG_IGN);
     size_t bytes = (size_t)W * (size_t)H * 4;
     int fd = frame ? open(frame, O_RDWR | O_CREAT | O_CLOEXEC, 0600) : -1;
+    if (paced) bytes *= 2;
     if (fd < 0 || ftruncate(fd, (off_t)bytes)) { fprintf(stderr, "--frame <file> that can be written\n"); return 2; }
-    void *px = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    uint8_t *px = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (px == MAP_FAILED) return 3;
     theme_set(white, accent); down_look(white, accent); pic_ground(TH.bg);
     lv_init();
     lv_tick_set_cb(ms);
     lv_display_t *d = lv_display_create(W, H);
     lv_display_set_flush_cb(d, flush);
-    lv_display_set_buffers(d, px, NULL, (uint32_t)bytes, LV_DISPLAY_RENDER_MODE_DIRECT);
+    size_t one = paced ? bytes / 2 : bytes;
+    lv_display_set_buffers(d, px, paced ? (uint8_t *)px + one : NULL, (uint32_t)one, LV_DISPLAY_RENDER_MODE_DIRECT);
     lv_display_set_default(d);
     lv_display_set_theme(d, lv_theme_default_init(d, lv_color_hex(accent), lv_color_hex(accent), !white, F_ROW));
     lv_indev_t *in = lv_indev_create();
@@ -690,8 +719,13 @@ int main(int argc, char **argv) {
     size_t have = 0;
     fcntl(0, F_SETFL, fcntl(0, F_GETFL) | O_NONBLOCK);
     for (;;) {
-        uint32_t wait = hidden ? 250 : lv_timer_handler();
-        if (changed) { changed = false; puts("frame"); fflush(stdout); }
+        if (given && ms() - given > 200) given = 0;
+        uint32_t wait = hidden ? 250 : given && changed ? 30 : lv_timer_handler();
+        if (changed && !given) {
+            changed = false;
+            if (paced) { given = ms() | 1; printf("frame %d\n", picture != px); } else puts("frame");
+            fflush(stdout);
+        }
         struct pollfd f[7] = {{0, POLLIN, 0}, {net.out, POLLIN, 0}, {pg.out, POLLIN, 0}, {net.sent < net.nq ? net.in : -1, POLLOUT, 0}, {pg.sent < pg.nq ? pg.in : -1, POLLOUT, 0},
                               {nav.out, POLLIN, 0}, {nav.sent < nav.nq ? nav.in : -1, POLLOUT, 0}};
         poll(f, 7, hidden ? 250 : wait > 30 ? 30 : (int)wait);

@@ -1,0 +1,12 @@
+addon=1
+type=app
+id=browser
+name=browser
+version=0.1
+versionCode=1
+author=srisurya
+description=pages and downloads
+arch=arm64
+minRobustBoot=0.7.1
+start=rbl-view
+rights=screen,network,downloads,background

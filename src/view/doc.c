@@ -7,7 +7,8 @@
 
 LV_FONT_DECLARE(rb_font_light_46) LV_FONT_DECLARE(rb_font_reg_32) LV_FONT_DECLARE(rb_font_reg_30) LV_FONT_DECLARE(rb_font_reg_26)
 LV_FONT_DECLARE(rb_font_mono_24)
-#define EDGE 32          /* free at the left and right */
+#define EDGE PAD         /* free at the left and right */
+extern int PAD;
 #define IN 28            /* inside a card */
 #define BAR_H 92
 

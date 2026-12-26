@@ -23,7 +23,7 @@ tables and links, in RobustBoot's own look.
 | 2. The pages' own JavaScript, buttons, tick boxes, choices, forms | done: the download pages of LineageOS, GitHub, SourceForge and crDroid show their files |
 | 3. The sandbox: the parts that meet a site are locked in by the kernel | done |
 | 4. Downloads with resume and checksum, pictures, going on in the background | done |
-| 5. On the phone, as RobustBoot's first add-on | next |
+| 5. On the phone, as RobustBoot's first add-on | runs in RobustBoot's own screen; the add-on zip is next |
 
 It runs on a computer so far, not in RobustBoot.
 

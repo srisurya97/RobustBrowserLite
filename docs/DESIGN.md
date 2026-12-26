@@ -102,3 +102,13 @@ RobustBoot's: `src/view/theme.h` and the fonts are copies of its `core/rb-ui/src
 
 ## The build
 `versions.lock` and `src/page/package-lock.json` name every source with its checksum. Mbed TLS, zlib, libjpeg-turbo, libpng, libwebp and musl come from Alpine 3.22.
+
+## Long pages
+A page is read by one core, step after step: that is how JavaScript works. A long one (over 250,000 letters) therefore shows its
+beginning first, 80,000 letters from where its main part starts, without scripts. All of it follows in the same place. On a Redmi 4X
+a long Wikipedia article shows its first words after 2 seconds instead of 11.
+
+## Inside RobustBoot
+`--framed`: RobustBoot draws the title, the border and the bar with back and home. `--paced`: two pictures in the file, so that one
+is drawn while the other is shown; 56 pictures a second when scrolling on a Redmi 4X. The words of both sides:
+[RobustBoot's add-on standard](https://github.com/srisurya97/RobustBoot/blob/main/docs/design/ADDONS.md).

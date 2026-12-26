@@ -15,7 +15,7 @@ W, H = 720, 1280
 
 class View:
     def __init__(self, *args):
-        self.f = '/dev/shm/rbl-frame-%d' % os.getpid(); self.saved = []; self.offers = []; self.loads = []; self.released = 0
+        self.f = '/dev/shm/rbl-frame-%d' % os.getpid(); self.saved = []; self.offers = []; self.loads = []; self.released = self.homes = 0
         os.makedirs('/tmp/downloads', exist_ok=True)
         self.p = subprocess.Popen([os.path.join(OUT, 'rbl-view'), '--frame', self.f, '--size', f'{W}x{H}', '--ca', os.path.join(OUT, 'cert.pem'), '--downloads', '/tmp/downloads', *args],
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE); self.broken = False
@@ -36,6 +36,7 @@ class View:
                 elif w == 'offer': self.offers.append(r)
                 elif w == 'loads': self.loads.append(r)
                 elif w == 'released': self.released += 1
+                elif w == 'home': self.homes += 1
                 elif w == 'saved': self.saved.append(r)
                 self.c.notify_all()
 
