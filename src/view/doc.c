@@ -204,3 +204,30 @@ int32_t doc_anchor(const doc *d, const char *id) {
     }
     return -1;
 }
+/* ---- checksums a page names ---- */
+static bool is_hex(char c) { return (c >= '0' && c <= '9') || ((c | 32) >= 'a' && (c | 32) <= 'f'); }
+static uint32_t hash_at(const char *s, uint32_t n, uint32_t from, char out[65]) {   /* the next 64 hex signs that stand alone; 0: none, else where it ends */
+    for (uint32_t i = from, k; i < n; i = k + 1) {
+        for (k = i; k < n && is_hex(s[k]); k++) {}
+        if (k - i != 64 || (i && (s[i - 1] | 32) >= 'a' && (s[i - 1] | 32) <= 'z')) continue;
+        for (int j = 0; j < 64; j++) out[j] = (char)(s[i + (uint32_t)j] | (s[i + (uint32_t)j] >= 'A' ? 32 : 0));
+        out[64] = 0;
+        return k;
+    }
+    return 0;
+}
+void doc_hash(const doc *d, uint32_t link, char out[65]) {
+    *out = 0;
+    for (uint32_t i = link; i && i < d->nit; i++) {   /* until the next link, or what is no longer about this one */
+        const rbl_rec *r = d->it[i].r;
+        if ((r->type == R_LINK && r->len) || r->type == R_FOLD || r->type == R_FOLD_END) return;
+        if (r->type == R_BLOCK && (r->a == B_HEAD || r->a == B_ROW || (r->a == B_ITEM && r->id != UINT32_MAX))) return;
+        if (r->type == R_TEXT && hash_at(d->it[i].s, r->len, 0, out)) return;
+    }
+}
+int doc_hashes(const doc *d, char (*out)[65], int max) {
+    int n = 0;
+    for (uint32_t i = 0; i < d->nit; i++)
+        for (uint32_t at = 0; n < max && d->it[i].r->type == R_TEXT && (at = hash_at(d->it[i].s, d->it[i].r->len, at, out[n]));) n++;
+    return n;
+}

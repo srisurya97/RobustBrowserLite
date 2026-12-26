@@ -5,7 +5,7 @@ Runs in the build container (tools/window.sh, tools/shot.sh).
   host.py window                                            a page for the computer's browser with the phone's screen in it
   host.py shot <out.png> <address> [word ...]               one picture once the page is there; words go to rbl-view after it,
                                                             each waits for the picture: "touch 100 200", "drag 600 200", "down 5" (screens),
-                                                            "type words" (into the field touched before), "wait" (for the next page)
+                                                            "type words" (into the field touched before), "wait" (for the next page), "sleep 5"
 """
 import http.server, json, os, struct, subprocess, sys, threading, time, urllib.parse, zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -15,8 +15,9 @@ W, H = 720, 1280
 
 class View:
     def __init__(self, *args):
-        self.f = '/dev/shm/rbl-frame-%d' % os.getpid()
-        self.p = subprocess.Popen([os.path.join(OUT, 'rbl-view'), '--frame', self.f, '--size', f'{W}x{H}', '--ca', os.path.join(OUT, 'cert.pem'), *args],
+        self.f = '/dev/shm/rbl-frame-%d' % os.getpid(); self.saved = []; self.offers = []; self.loads = []; self.released = 0
+        os.makedirs('/tmp/downloads', exist_ok=True)
+        self.p = subprocess.Popen([os.path.join(OUT, 'rbl-view'), '--frame', self.f, '--size', f'{W}x{H}', '--ca', os.path.join(OUT, 'cert.pem'), '--downloads', '/tmp/downloads', *args],
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE); self.broken = False
         self.n = self.pages = self.readys = 0; self.asks = []; self.edits = []; self.title = ''; self.c = threading.Condition()
         threading.Thread(target=self.listen, daemon=True).start()
@@ -32,6 +33,10 @@ class View:
                 elif w == 'ready': self.readys += 1
                 elif w == 'edit': self.edits.append(r)
                 elif w == 'ask': self.asks.append(r)
+                elif w == 'offer': self.offers.append(r)
+                elif w == 'loads': self.loads.append(r)
+                elif w == 'released': self.released += 1
+                elif w == 'saved': self.saved.append(r)
                 self.c.notify_all()
 
     def say(self, s):
@@ -69,8 +74,8 @@ def shot(out, url, *words):
     def watch():
         while v.p.poll() is None: peak[0] = max(peak[0], v.memory()); time.sleep(.02)
     threading.Thread(target=watch, daemon=True).start()
-    if not v.wait(lambda: v.pages, 60): sys.exit('no page')
-    t1 = time.time() - t; v.wait(lambda: v.readys, 40); t2 = time.time() - t; v.settle()
+    if not v.wait(lambda: v.pages or v.offers, 60): sys.exit('no page')
+    t1 = time.time() - t; v.wait(lambda: v.readys or v.offers, 40); t2 = time.time() - t; v.settle()
     for w in words:
         a = w.split(); n = v.readys
         if a[0] == 'touch': v.say(f'touch {a[1]} {a[2]} 1'); time.sleep(.08); v.say(f'touch {a[1]} {a[2]} 0'); time.sleep(.5)
@@ -82,6 +87,7 @@ def shot(out, url, *words):
                 for i in range(9): v.say(f'touch 360 {1100 - i * 108} 1'); time.sleep(.006)
                 v.say('touch 360 236 0'); time.sleep(.12)
         elif a[0] == 'type': v.say(f'type {v.edits[-1].split()[0]} ' + w[5:]); time.sleep(.5)
+        elif a[0] == 'sleep': time.sleep(float(a[1])); continue
         elif a[0] == 'wait': v.wait(lambda: v.readys > n, 30)
         else: v.say(w)
         v.settle()

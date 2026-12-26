@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests of the three parts, alone and together, with a small server of their own. No outside network needed."""
-import ctypes, http.server, importlib.util, os, shutil, socket, struct, subprocess, sys, tempfile, threading, time
+import ctypes, hashlib, http.server, importlib.util, os, shutil, socket, struct, subprocess, sys, tempfile, threading, time
 HERE = os.path.dirname(os.path.abspath(__file__)); OUT = os.path.join(HERE, '..', 'out')
 spec = importlib.util.spec_from_file_location('host', os.path.join(HERE, '..', 'tools', 'host.py')); host = importlib.util.module_from_spec(spec); spec.loader.exec_module(host)
 NAMES = ['END', 'TITLE', 'BLOCK', 'TEXT', 'LINK', 'LINK_END', 'ANCHOR', 'FOLD', 'FOLD_END', 'BUTTON', 'CHECK', 'FIELD']
@@ -78,13 +78,30 @@ def net(url, *args, script=False, first=None):
     return f + [''] * 5, body
 
 
+DATA = bytes(range(256)) * 4096 * 6; SHA = hashlib.sha256(DATA).hexdigest()   # 6 MiB
 class S(http.server.BaseHTTPRequestHandler):
+    tag = '"one"'; cut = 0; slow = 0; ranges = []
+    def download(self):
+        """/dl/<name>: a file that can go on where it stopped; cut: the connection breaks after so many bytes, once"""
+        at, r = 0, self.headers.get('Range'); S.ranges.append(r)
+        if r and self.headers.get('If-Range') == S.tag and 'range' not in self.path: at = int(r[6:-1])
+        elif 'badrange' in self.path and r: at = 5
+        if at >= len(DATA): self.send_response(416); self.send_header('Content-Range', f'bytes */{len(DATA)}'); self.send_header('Content-Length', '0'); self.end_headers(); return
+        self.send_response(206 if at else 200); self.send_header('Content-Type', 'application/zip'); self.send_header('ETag', S.tag); self.send_header('Content-Length', str(len(DATA) - at))
+        if at: self.send_header('Content-Range', f'bytes {at}-{len(DATA) - 1}/{len(DATA)}')
+        if 'named' in self.path: self.send_header('Content-Disposition', 'attachment; filename="../../../etc/evil\u202e.zip"'.encode().decode('latin-1'))
+        self.end_headers(); end = S.cut or len(DATA); S.cut = 0
+        try:
+            for i in range(at, end, 65536): self.wfile.write(DATA[i:min(i + 65536, end)]); time.sleep(S.slow)
+        except OSError: pass
+        self.close_connection = True
     seen = []; sent = []; cookies = ''
     def log_message(self, *a): pass
     def do_POST(self): S.seen.append(self.path); S.sent.append(self.rfile.read(int(self.headers['Content-Length'])).decode()); self.page(b'<title>sent</title><p>thanks')
     def page(self, b): self.send_response(200); self.send_header('Content-Type', 'text/html'); self.send_header('Set-Cookie', 'a=b'); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
     def do_GET(self):
         S.cookies += self.headers.get('Cookie', '')
+        if self.path.startswith('/dl/') and 'sha256' not in self.path: return self.download()
         S.seen.append(self.path); c, t, b = 200, 'text/html; charset=utf-8', b''
         if self.path == '/': b = b'<title>first</title>' + b'<p>line</p>' * 80 + b'<p><a href="/second">to the second page</a></p>' + b'<p>line</p>' * 80
         elif self.path == '/top': b = b'<title>top</title><p><a href="/second">to the second page</a></p>'
@@ -99,6 +116,13 @@ class S(http.server.BaseHTTPRequestHandler):
         elif self.path == '/file': t = 'application/zip'; b = b'PK' * 5000000
         elif self.path == '/big': b = b'<p>' + b'x' * (9 << 20)
         elif self.path == '/to-file': c = 302; self.redirect = 'file:///etc/passwd'
+        elif self.path == '/right': b = f'<title>right</title><p><a href="/dl/a.zip">the file</a> sha256: {SHA.upper()}<p>other {"0" * 64}'.encode()
+        elif self.path == '/wrong': b = f'<title>wrong</title><p><a href="/dl/b.zip">the file</a> sha256: {"0" * 64}<p>other {SHA}'.encode()
+        elif self.path == '/dl/c.zip.sha256': t = 'text/plain'; b = f'{"1" * 64}  other.zip\n{SHA}  c.zip\n'.encode()
+        elif self.path == '/dl/d.zip.sha256': b = f'<html>{"1" * 64}'.encode()
+        elif self.path == '/clock': b = b'<title>clock</title><p>here<script>let n=0;setInterval(()=>fetch("/tick?"+ ++n),100)</script>'
+        elif self.path.startswith('/tick'): S.ticks = self.path[6:]
+        elif self.path == '/swap': b = b'<title>swap</title><p>here<script>setTimeout(()=>location.href="/dl/one.zip",100);setTimeout(()=>location.href="/dl/two.zip",900)</script>'
         elif self.path == '/loop': c = 302; self.redirect = '/loop'
         self.send_response(c); self.send_header('Content-Type', t); self.send_header('Content-Length', str(len(b)))
         if c == 302: self.send_header('Location', self.redirect)
@@ -232,7 +256,7 @@ v.say('go ' + AT + '/second'); v.wait(lambda: v.title == 'second', 10); v.say('b
 ok('back to the same place', text_of() == there and there != before)
 v.say('go ' + AT + '/latin'); ok('older encodings', v.wait(lambda: v.title == 'café', 10), v.title)
 n = len(v.asks); v.say('go ' + AT + '/evil-title'); v.wait(lambda: 'evil' in v.title, 10); ok('a title cannot speak for the browser', len(v.asks) == n and v.title.startswith('x'), (v.asks, v.title))
-v.say('go ' + AT + '/file'); ok('a file says so', v.wait(lambda: v.title == 'a file, not a page', 10), v.title)
+v.say('go ' + AT + '/file'); ok('a file is offered, the page stays', v.wait(lambda: v.offers == ['file'], 10) and 'evil' in v.title, (v.offers, v.title))
 v.say('go ' + AT + '/js'); ok('a page with a script, all together', v.wait(lambda: v.title == 'from the script', 10), v.title)
 v.say('go ' + AT + '/form'); v.wait(lambda: v.title == 'form', 10); v.settle(); tap(300, 250); ok('a tapped field asks for the keyboard', v.wait(lambda: v.edits, 5) and v.edits[-1].endswith(' one'), v.edits)
 v.say(f'type {v.edits[-1].split()[0]} zwei' if v.edits else 'x'); ok('a form that posts', v.wait(lambda: v.title == 'sent', 10) and S.sent == ['q=zwei&h=2+3&b=go'] and '/take?x=1' in S.seen, (v.title, S.sent))
@@ -241,16 +265,59 @@ for bad_one in ('/busy', '/eater'):
     v.say('go ' + AT + bad_one); v.wait(lambda: v.title == bad_one[1:], 10); time.sleep(1.5); v.say('go ' + AT + '/top'); ok('away from a page that hangs: ' + bad_one, v.wait(lambda: v.title == 'top', 10), v.title)
 for i in range(30): v.say('go ' + AT + ('/' if i % 2 else '/second')); time.sleep(.01)
 ok('quick changes', v.wait(lambda: v.title == 'first', 15) and v.p.poll() is None, v.title); v.settle()
+
+# ---- downloads ----
+DL = '/tmp/downloads'
+def here(): return sorted(os.listdir(DL))
+def whole(n): return os.path.exists(f'{DL}/{n}') and open(f'{DL}/{n}', 'rb').read() == DATA
+def offer(path, title=None):
+    n = len(v.offers); v.say('go ' + AT + path)
+    if title: v.wait(lambda: v.title == title, 10); v.settle(); tap(100, 210)
+    return v.wait(lambda: len(v.offers) > n, 10)
+def yes(): time.sleep(.7); tap(510, 1176)
+def get(path, title=None, cut=0): n = len(v.saved); offer(path, title); S.cut = cut; yes(); v.wait(lambda: len(v.saved) > n, 30); return v.saved[-1] if len(v.saved) > n else None
+offer('/dl/no.zip'); time.sleep(.7); tap(190, 1176); time.sleep(.4); ok('"not now" writes nothing', here() == [], here())
+got = get('/right', 'right'); ok('download, checksum beside the link', got == f'right {DL}/a.zip' and whole('a.zip') and here() == ['a.zip'], (got, here()))
+got = get('/wrong', 'wrong'); ok('a wrong checksum beside the link counts, not another one', got == f'wrong {DL}/b.zip', got)
+got = get('/dl/c.zip'); ok('checksum from the site, the line of this file', got == f'right {DL}/c.zip', got)
+got = get('/dl/d.zip'); ok('a page is no checksum', got == f'unknown {DL}/d.zip', got)
+got = get('/dl/a.zip'); ok('a taken name gets a number', got == f'unknown {DL}/a (2).zip' and whole('a (2).zip'), got)
+got = get('/dl/named'); ok('a name cannot leave the folder', got and os.path.dirname(got[8:]) == DL and '\u202e' not in got and not got[8:].split('/')[-1].startswith('.'), got)
+got = get('/dl/%2e%2e%2f%2e%2e%2fx.zip'); ok('nor in the address', got and os.path.dirname(got[8:]) == DL, got)
+os.symlink('/etc/passwd', DL + '/e.zip.part'); was = open('/etc/passwd').read(); got = get('/dl/e.zip'); ok('a link in the folder is not followed', got == f'unknown {DL}/e (2).zip' and open('/etc/passwd').read() == was, got); os.unlink(DL + '/e.zip.part')
+S.ranges.clear(); got = get('/dl/f.zip', cut=2 << 20); ok('a broken connection goes on where it stopped', got == f'unknown {DL}/f.zip' and whole('f.zip') and S.ranges[-1] == f'bytes={2 << 20}-', (got, S.ranges))
+S.ranges.clear(); got = get('/dl/norange.zip', cut=2 << 20); ok('a server that cannot go on: from the start', whole('norange.zip') and f'bytes={2 << 20}-' in S.ranges, (got, S.ranges))
+offer('/dl/changed.zip'); S.cut = 2 << 20; yes(); time.sleep(.5); S.tag = '"two"'; ok('another file by now: from the start', v.wait(lambda: v.saved[-1].endswith('changed.zip'), 20) and whole('changed.zip'), v.saved[-1])
+offer('/dl/badrange.zip'); S.cut = 2 << 20; yes(); time.sleep(.5); time.sleep(6); ok('an answer from another place is not taken', not os.path.exists(DL + '/badrange.zip'), here())
+v.say('back'); tap(300, 1124); time.sleep(.5)
+S.slow = .02; offer('/dl/g.zip'); yes(); time.sleep(1); v.say('quit'); v.p.wait(5); part = os.path.getsize(DL + '/g.zip.part'); S.slow = 0; S.ranges.clear()
+ok('its beginning stays when the browser ends', 0 < part < len(DATA) and 'g.zip.part.txt' in here(), here())
+v = host.View('--own-ports', AT + '/top'); v.wait(lambda: v.title == 'top', 10); v.settle(); n = len(v.saved); tap(300, 1124); time.sleep(.5); tap(200, 314); v.wait(lambda: len(v.saved) > n, 20); got = v.saved[-1] if v.saved else None; ok('and goes on after a restart', got == f'unknown {DL}/g.zip' and whole('g.zip') and f'bytes={part}-' in S.ranges and not [n for n in here() if n.startswith('g.zip.')], (got, part, S.ranges, here()))
+v.say('back'); time.sleep(.3)
+# RobustBoot shows another screen: everything goes on, nothing is drawn
+S.slow = .02; n = len(v.saved); offer('/dl/bg.zip'); yes(); time.sleep(.5); v.say('go ' + AT + '/clock'); v.wait(lambda: v.title == 'clock', 10); v.say('hide'); time.sleep(.6); frames = v.n; v.loads.clear()
+ok('hidden: the download goes on to its end', v.wait(lambda: len(v.saved) > n, 20) and whole('bg.zip'), v.saved[-1:]); ok('hidden: the host hears how far it is', len(v.loads) > 2 and v.loads[0].startswith('1 ') and v.loads[0].endswith(' bg.zip') and v.wait(lambda: v.loads[-1] == '0', 3), v.loads)
+ok('hidden: nothing is drawn', v.n == frames, (frames, v.n)); time.sleep(1); v.say('show'); ok('shown again, the page went on too', v.wait(lambda: v.n > frames, 3) and v.title.startswith('clock') and int(S.ticks) > 15, (v.title, S.ticks)); S.slow = 0
+os.mkdir('/tmp/stick'); subprocess.run(['mount', '-t', 'tmpfs', '-o', 'size=20m', 'tmpfs', '/tmp/stick'], check=True); v.say('downloads /tmp/stick'); S.slow = .02; offer('/dl/s.zip'); yes(); time.sleep(.6)
+v.say('hide'); v.say('release'); ok('release: the storage can be unmounted', v.wait(lambda: v.released == 1, 5) and subprocess.run(['umount', '/tmp/stick']).returncode == 0); S.slow = 0; os.rmdir('/tmp/stick'); v.say('show')
+v.say('quit'); v.p.wait(5); left = [os.unlink(f'{DL}/{x}') for x in here() if '.part' in x]; open(DL + '/z.zip.part', 'wb').write(DATA); open(DL + '/z.zip.part.txt', 'w').write(f'{AT}/dl/z.zip\n{S.tag}\n{len(DATA)}\n{SHA}\n')
+v = host.View('--own-ports', AT + '/top'); v.wait(lambda: v.title == 'top', 10); v.settle(); tap(300, 1124); time.sleep(.5); tap(200, 314); ok('stopped right after the last byte: only the check is left', v.wait(lambda: v.saved, 10) and v.saved[0] == f'right {DL}/z.zip', (v.saved, here(), S.ranges[-3:])); v.say('back'); time.sleep(.3)
+n = len(v.offers); v.say('go ' + AT + '/swap'); time.sleep(2.5); ok('a page cannot swap the file in question', v.offers[n:] == ['one.zip'], v.offers[n:]); v.say('back')
+os.mkdir('/tmp/small'); subprocess.run(['mount', '-t', 'tmpfs', '-o', 'size=1m', 'tmpfs', '/tmp/small'], check=True); v.say('downloads /tmp/small'); n = len(v.saved)
+offer('/dl/h.zip'); yes(); time.sleep(2); ok('no room: it stops and says nothing is saved', len(v.saved) == n and v.p.poll() is None and not os.path.exists('/tmp/small/h.zip'), os.listdir('/tmp/small'))
+v.say('downloads ' + DL); subprocess.run(['umount', '-l', '/tmp/small']); os.rmdir('/tmp/small')
+v.say('go ' + AT + '/top'); v.wait(lambda: v.title == 'top', 10); v.settle()
 kids = [d for d in os.listdir('/proc') if d.isdigit() and os.path.exists(f'/proc/{d}/exe') and os.path.basename(os.readlink(f'/proc/{d}/exe')) in ('rbl-page', 'rbl-net')]
 ok('no part is left behind but those of the open page', len(kids) <= 2, kids)
 new = []
 for at, ds, fs in os.walk('/'):
     if at == '/': ds[:] = [d for d in ds if d not in ('proc', 'sys', 'src', 'dev')]
+    if at == DL: continue
     for n in fs:
         try:
             if os.lstat(f'{at}/{n}').st_mtime >= began: new.append(f'{at}/{n}')
         except OSError: pass
 new += [n for n in os.listdir('/dev/shm') if '/dev/shm/' + n != v.f]
-ok('nothing is kept on storage', not new, new[:9])
+ok('nothing is kept on storage but what was downloaded', not new, new[:9])
 v.say('quit'); ok('ends', v.p.wait(5) == 0)
 print('all ok' if not bad else f'{bad} failed'); sys.exit(bad > 0)

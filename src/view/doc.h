@@ -32,4 +32,6 @@ void doc_free(doc *d);
 const thing *doc_field(const doc *d, uint32_t id);
 const item *doc_link(const doc *d, uint32_t item);        /* a run's link */
 int32_t doc_anchor(const doc *d, const char *id);         /* its y, -1: not there */
+void doc_hash(const doc *d, uint32_t link, char out[65]); /* the SHA-256 that stands beside a link, or nothing */
+int doc_hashes(const doc *d, char (*out)[65], int max);   /* all of them */
 #endif

@@ -11,7 +11,7 @@ int main(int n, char **v) {
     if (n < 3) return 2;
     bool page = !strcmp(v[1], "page");
     const char *t = v[2];
-    if (page) lock_page(); else lock_net(false);
+    if (page) lock_page(); else lock_net(false, false);
     long r = -1;
     char b[64];
     if (!strcmp(t, "nothing")) { r = 0; }

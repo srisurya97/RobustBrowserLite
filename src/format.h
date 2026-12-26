@@ -20,7 +20,12 @@ enum { R_END, R_TITLE, R_BLOCK, R_TEXT, R_LINK, R_LINK_END, R_ANCHOR, R_FOLD, R_
     M_TYPE,        /* id of a field; what was typed */
 /* view to net, net to view */
     M_GET = 50,    /* id; a: 1 a script asked for it; as M_FETCH */
-    M_GOT };       /* id; "status\naddress\ntype\nsize\nerror\nname: value\n...\n\nbody"; what is not known: "-" */
+    M_GOT = 51,    /* id; "status\naddress\ntype\nsize\nerror\nname: value\n...\n\nbody"; what is not known: "-" */
+/* rbl-net with one file to write (--save) or to read (--sum), to view; numbers as words */
+    M_SAVE_HEAD = 60, /* "status\naddress\nwhole size or -1\nstarts at\nvalidator" */
+    M_SAVE_AT,     /* bytes that are in the file */
+    M_SAVE_END,    /* "-", or what went wrong */
+    M_SUM };       /* SHA-256 of the file */
 /* R_BLOCK: a = kind, b = heading level or list depth, id = number in an ordered list (0: a dot, -1: more of the same item) */
 enum { B_PARA, B_HEAD, B_ITEM, B_PRE, B_QUOTE, B_ROW, B_LINE };
 /* R_TEXT: a = style bits.  R_LINK: id, address (none: only its script knows), b = 1 its script wants to see the tap, a = 1 plain colour

@@ -15,6 +15,7 @@
 #include <linux/seccomp.h>
 #include <sched.h>
 #include <signal.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -78,9 +79,11 @@ static inline void lock_put(const char *path, const char *s) {
     if (f) { fputs(s, f); fclose(f); }
 }
 /* the empty root, moved over the old one: works from an initramfs too, where pivot_root does not */
-static inline void lock_world(int spaces, uid_t id, const char *resolv, const char *hosts) {
-    LOCK(syscall(SYS_close_range, 3, ~0u, 0) && errno != ENOSYS);
-    if (errno == ENOSYS) for (int i = 3; i < 1024; i++) close(i);
+static inline void lock_world(int spaces, uid_t id, const char *resolv, const char *hosts, bool file) {   /* file: descriptor 3 stays open */
+    unsigned from = file ? 4 : 3;
+    errno = 0;
+    LOCK(syscall(SYS_close_range, from, ~0u, 0) && errno != ENOSYS);
+    if (errno == ENOSYS) for (unsigned i = from; i < 1024; i++) close((int)i);
     LOCK(unshare(CLONE_NEWNS | spaces));
     LOCK(mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL));
     LOCK(mount("empty", "/tmp", "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, "size=256k,mode=755"));
@@ -93,13 +96,22 @@ static inline void lock_world(int spaces, uid_t id, const char *resolv, const ch
     LOCK(setgroups(0, NULL) || setresgid(id, id, id) || setresuid(id, id, id));
     LOCK(setresuid(0, 0, 0) == 0);
     LOCK(prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) || prctl(PR_SET_DUMPABLE, 0, 0, 0, 0));
-    lock_limit(RLIMIT_CORE, 0); lock_limit(RLIMIT_FSIZE, 0);
+    lock_limit(RLIMIT_CORE, 0);
+    if (!file) lock_limit(RLIMIT_FSIZE, 0);
 }
 
 static inline void lock_page(void) {
     static const struct sock_filter f[] = {L_START, L_BOTH, L_RET(LOCK_NO)};
-    lock_world(CLONE_NEWNET, LOCK_PAGE_ID, NULL, NULL);
+    lock_world(CLONE_NEWNET, LOCK_PAGE_ID, NULL, NULL, false);
     lock_limit(RLIMIT_NOFILE, 3); lock_limit(RLIMIT_NPROC, 0);
+    lock_calls(f, sizeof f / sizeof *f);
+}
+/* reads descriptor 3 and says something about it: nothing else */
+static inline void lock_reader(void) {
+    static const struct sock_filter f[] = {L_START, L_BOTH, L_YES(lseek), L_RET(LOCK_NO)};
+    LOCK(lseek(3, 0, SEEK_SET) < 0);
+    lock_world(CLONE_NEWNET, LOCK_PAGE_ID, NULL, NULL, true);
+    lock_limit(RLIMIT_NOFILE, 4); lock_limit(RLIMIT_NPROC, 0); lock_limit(RLIMIT_FSIZE, 0);
     lock_calls(f, sizeof f / sizeof *f);
 }
 
@@ -117,7 +129,7 @@ static inline bool lock_ports(void) {
     close(fd);
     return true;
 }
-static inline void lock_net(bool any_port) {
+static inline void lock_net(bool any_port, bool file) {   /* file: descriptor 3 is a file to save into, the only one it can write */
     static const struct sock_filter f[] = {L_START, L_BOTH,
         L_YES(close), L_YES(fcntl), L_YES(ioctl), L_YES(lseek), L_YES(fstat), L_YES(newfstatat), L_NOT(openat, 2, O_WRONLY | O_RDWR | O_CREAT),
         L_IS2(socket, 0, AF_INET, AF_INET6), L_YES(connect), L_YES(bind), L_YES(sendto), L_YES(recvfrom), L_YES(sendmsg), L_YES(recvmsg), L_YES(sendmmsg), L_YES(recvmmsg),
@@ -125,9 +137,10 @@ static inline void lock_net(bool any_port) {
         /* the threads that look up names: only as threads, never as new programs */
         BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_clone, 0, 4), L_LOAD(L_ARG(0)), BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, CLONE_THREAD, 0, 1), L_RET(SECCOMP_RET_ALLOW), L_RET(LOCK_NO),
         L_ERR(clone3, ENOSYS), L_YES(set_robust_list), L_YES(set_tid_address), L_YES(sched_yield), L_YES(membarrier), L_YES(rt_sigaction), L_YES(gettid), L_YES(getpid), L_YES(tkill), L_YES(nanosleep), L_YES(clock_nanosleep), L_YES(getuid), L_YES(geteuid), L_YES(getgid), L_YES(getegid),
+        L_YES(ftruncate), L_YES(fsync),
         L_RET(LOCK_NO)};
     char *resolv = lock_text("/etc/resolv.conf"), *hosts = lock_text("/etc/hosts");
-    lock_world(0, LOCK_NET_ID, resolv ? resolv : "", hosts);
+    lock_world(0, LOCK_NET_ID, resolv ? resolv : "", hosts, file);
     free(resolv); free(hosts);
     lock_limit(RLIMIT_NOFILE, 128); lock_limit(RLIMIT_NPROC, 256);
     if (!any_port) lock_ports();
