@@ -4,7 +4,8 @@ Runs in the build container (tools/window.sh, tools/shot.sh).
 
   host.py window                                            a page for the computer's browser with the phone's screen in it
   host.py shot <out.png> <address> [word ...]               one picture once the page is there; words go to rbl-view after it,
-                                                            each waits for the picture: "touch 100 200", "drag 600 200"
+                                                            each waits for the picture: "touch 100 200", "drag 600 200", "down 5" (screens),
+                                                            "type words" (into the field touched before), "wait" (for the next page)
 """
 import http.server, json, os, struct, subprocess, sys, threading, time, urllib.parse, zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -17,7 +18,7 @@ class View:
         self.f = '/dev/shm/rbl-frame-%d' % os.getpid()
         self.p = subprocess.Popen([os.path.join(OUT, 'rbl-view'), '--frame', self.f, '--size', f'{W}x{H}', '--ca', os.path.join(OUT, 'cert.pem'), *args],
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
-        self.n = self.pages = 0; self.asks = []; self.title = ''; self.c = threading.Condition()
+        self.n = self.pages = self.readys = 0; self.asks = []; self.edits = []; self.title = ''; self.c = threading.Condition()
         threading.Thread(target=self.listen, daemon=True).start()
 
     def listen(self):
@@ -26,6 +27,8 @@ class View:
             with self.c:
                 if w == 'frame': self.n += 1
                 elif w == 'page': self.pages += 1; self.title = r
+                elif w == 'ready': self.readys += 1
+                elif w == 'edit': self.edits.append(r)
                 elif w == 'ask': self.asks.append(r)
                 self.c.notify_all()
 
@@ -48,11 +51,12 @@ class View:
         return b'\x89PNG\r\n\x1a\n' + part(b'IHDR', struct.pack('>IIBBBBB', W, H, 8, 2, 0, 0, 0)) + part(b'IDAT', zlib.compress(bytes(rows), level)) + part(b'IEND', b'')
 
     def memory(self):   # MiB now: the three parts together, by what each really holds
-        n = 0
+        n = 0; self.parts = {}
         for d in filter(str.isdigit, os.listdir('/proc')):
             try:
                 if os.path.basename(os.readlink(f'/proc/{d}/exe')).startswith('rbl-'):
-                    n += next(int(l.split()[1]) for l in open(f'/proc/{d}/smaps_rollup') if l.startswith('Pss:'))
+                    k = next(int(l.split()[1]) for l in open(f'/proc/{d}/smaps_rollup') if l.startswith('Pss:')); n += k
+                    self.parts[os.path.basename(os.readlink(f'/proc/{d}/exe'))[4:]] = k // 1024
             except (OSError, StopIteration): pass
         return n / 1024
 
@@ -64,32 +68,38 @@ def shot(out, url, *words):
         while v.p.poll() is None: peak[0] = max(peak[0], v.memory()); time.sleep(.02)
     threading.Thread(target=watch, daemon=True).start()
     if not v.wait(lambda: v.pages, 60): sys.exit('no page')
-    t = time.time() - t; v.settle()
+    t1 = time.time() - t; v.wait(lambda: v.readys, 40); t2 = time.time() - t; v.settle()
     for w in words:
-        a = w.split(); n = v.pages
+        a = w.split(); n = v.readys
         if a[0] == 'touch': v.say(f'touch {a[1]} {a[2]} 1'); time.sleep(.08); v.say(f'touch {a[1]} {a[2]} 0'); time.sleep(.5)
         elif a[0] == 'drag':
             for i in range(21): v.say(f'touch 360 {int(a[1]) + (int(a[2]) - int(a[1])) * i // 20} 1'); time.sleep(.016)
             v.say(f'touch 360 {a[2]} 0'); time.sleep(.8)
-        elif a[0] == 'page': v.wait(lambda: v.pages > n, 30)
+        elif a[0] == 'down':   # that many screens further
+            for _ in range(int(a[1])):
+                for i in range(9): v.say(f'touch 360 {1100 - i * 108} 1'); time.sleep(.006)
+                v.say('touch 360 236 0'); time.sleep(.12)
+        elif a[0] == 'type': v.say(f'type {v.edits[-1].split()[0]} ' + w[5:]); time.sleep(.5)
+        elif a[0] == 'wait': v.wait(lambda: v.readys > n, 30)
         else: v.say(w)
         v.settle()
     open(out, 'wb').write(v.png(9)); now = v.memory(); v.say('quit')
-    print(f'{t:.1f} s, {peak[0]:.0f} MiB at most, {now:.0f} MiB when shown: {v.title}')
+    print(f'{t1:.1f} s to the first text, {t2:.1f} s to all, {peak[0]:.0f} MiB at most, {now:.0f} MiB when shown {v.parts}: {v.title}')
 
 
 PAGE = b'''<!DOCTYPE html><meta charset=utf-8><title>RobustBrowserLite</title><style>body{background:#1a1a1c;color:#ddd;font:15px system-ui;margin:0;
 display:flex;flex-direction:column;align-items:center;gap:10px;padding:12px}img{height:calc(100vh - 80px);border-radius:18px;user-select:none;touch-action:none}
 form{display:flex;gap:8px;width:420px}input{flex:1;background:#000;color:#fff;border:1px solid #555;border-radius:8px;padding:8px}</style>
-<form><input id=a aria-label=address placeholder="address"><button>go</button></form><img id=i draggable=false alt="the browser's screen"><script>
-const i=document.getElementById('i'),a=document.getElementById('a');let n=0,down=false,last=0;
+<form><input id=a aria-label=address placeholder="address"><button id=b>go</button></form><img id=i draggable=false alt="the browser's screen"><script>
+const i=document.getElementById('i'),a=document.getElementById('a'),b=document.getElementById('b');let field='',n=0,down=false,last=0;
 const say=s=>fetch('/say',{method:'POST',body:s});
-document.forms[0].onsubmit=e=>{e.preventDefault();say('go '+a.value);a.blur()};
+document.forms[0].onsubmit=e=>{e.preventDefault();say((field?'type '+field+' ':'go ')+a.value);field='';a.type='text';b.textContent='go';a.blur()};
 const at=(e,d)=>{const r=i.getBoundingClientRect();say(`touch ${Math.round((e.clientX-r.left)*720/r.width)} ${Math.round((e.clientY-r.top)*1280/r.height)} ${d}`)};
 i.onpointerdown=e=>{down=true;i.setPointerCapture(e.pointerId);at(e,1)};i.onpointermove=e=>{if(down&&Date.now()-last>15){last=Date.now();at(e,1)}};
 i.onpointerup=i.onpointercancel=e=>{if(down){down=false;at(e,0)}};
 (async()=>{for(;;){try{const r=await(await fetch('/next?'+n)).json();if(r.ask!==null){a.value=r.ask;a.focus();a.select()}
-if(r.n!==n){n=r.n;const b=await(await fetch('/frame?'+n)).blob();const u=URL.createObjectURL(b);await new Promise(o=>{i.onload=i.onerror=o;i.src=u});URL.revokeObjectURL(u)}}
+if(r.edit!==null){const [f,k]=r.edit.split(' ');field=f;a.type=k==='1'?'password':'text';a.value=r.edit.slice(f.length+k.length+2);b.textContent='enter';a.focus();a.select()}
+if(r.n!==n){n=r.n;const f=await(await fetch('/frame?'+n)).blob();const u=URL.createObjectURL(f);await new Promise(o=>{i.onload=i.onerror=o;i.src=u});URL.revokeObjectURL(u)}}
 catch{await new Promise(o=>setTimeout(o,1000))}}})()</script>'''
 
 
@@ -105,8 +115,8 @@ def window(port=8790):
             if p == '/': self.out(PAGE, 'text/html')
             elif p == '/frame': self.out(v.png(), 'image/png')
             elif p == '/next':
-                v.wait(lambda: v.n != int(q or 0) or v.asks, 20)
-                self.out(json.dumps({'n': v.n, 'ask': v.asks.pop(0) if v.asks else None}).encode(), 'application/json')
+                v.wait(lambda: v.n != int(q or 0) or v.asks or v.edits, 20)
+                self.out(json.dumps({'n': v.n, 'ask': v.asks.pop(0) if v.asks else None, 'edit': v.edits.pop(0) if v.edits else None}).encode(), 'application/json')
             else: self.send_error(404)
         def do_POST(self):
             # only our own page may send: another site open in the same browser cannot

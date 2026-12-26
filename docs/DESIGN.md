@@ -3,15 +3,27 @@
 ## Three parts
 | Program | Does | Must never |
 |---|---|---|
-| `rbl-page` | turns one page's HTML into records; runs the page's JavaScript (step 2) | reach the network, a file, a device, another program |
-| `rbl-net` | fetches one address | read a page, reach this device's own ports, any address but http and https |
+| `rbl-page` | turns one page's HTML into records; runs the page's JavaScript | reach the network, a file, a device, another program |
+| `rbl-net` | fetches the page and what its scripts ask for | read a page, reach this device's own ports, any address but http and https |
 | `rbl-view` | draws, reads touches, starts the other two | see a page's HTML or code |
 
-They talk through pipes. Each page gets a new `rbl-page` and each address a new `rbl-net`; both end with their work, so their
-memory comes back at once and nothing of one site is left when the next one opens.
+They talk through pipes, in records (`src/format.h`); what a page wants from the network goes through `rbl-view`. Each page gets a new
+`rbl-page` and a new `rbl-net`; both end when it closes, so their memory comes back at once and nothing of one site is left when the
+next one opens.
 
-**Today** `rbl-page` contains no code that opens files or connections, and `rbl-net` refuses the device's own addresses after the name is
-looked up. **Step 3** makes the kernel hold them to it, for the case that a page breaks into its program: own user, no
+**Nothing is written to storage.** There is no cache: "back" fetches a page again. Cookies are not accepted, and what a script puts
+into `localStorage` or `sessionStorage` is in the page's own memory. A test looks at the whole file system afterwards.
+
+## A page's scripts
+QuickJS runs them, LinkeDOM holds the elements; `src/page/window.js`, `events.js` and `scripts.js` are the rest of what scripts expect of a
+browser: events, timers, fetch, forms, modules. A page that changes sends a new document, and nothing when it looks the same.
+Taps and typed words come in as the number of the element. If a page does not answer a tapped link within 2.5 s, the link opens anyway.
+
+A page from outside cannot ask for addresses in the network at home, and none can ask for the device's own ports. The address line
+only changes to addresses of the same site. One site's scripts can read other sites' public pages: without cookies they
+see only what everybody sees.
+
+**Today** `rbl-page` contains no code that opens files or connections, and `rbl-net` checks addresses after the name is looked up. **Step 3** makes the kernel hold them to it, for the case that a page breaks into its program: own user, no
 network and an empty root for `rbl-page`, a system call filter for both.
 
 ## The document
@@ -26,7 +38,8 @@ names its main part, what stands before and after it is folded into "menu" and "
 | | |
 |---|---|
 | a page | 8 MiB of HTML |
-| its program | 160 MiB of memory for scripts, 20 s of processor time |
+| its program | 60 % of the free memory, between 256 MiB and 1 GiB; 20 s of processor time for one script |
+| its timers | rest when nobody touched the page for a minute |
 | an address | 10 redirects, 15 s to connect, ends after 20 s without data |
 | back | 64 pages; each is fetched again |
 

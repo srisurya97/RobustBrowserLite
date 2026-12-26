@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs in the build container. Finished parts stay in /work; our own code is compiled every time.
 set -euo pipefail
+[ -z "${RBL_DEBUG:-}" ] || { RBL_DEBUG=--keep-names; STRIP=; }   # names and lines in the errors of the page part
 S=/src; W=/work; OUT=/out; J=$(nproc); mkdir -p $W/dl $W/src
 VERSION=$(cat $S/VERSION)
 get() {   # name -> $V and the checked file $F
@@ -21,8 +22,10 @@ if [ ! -f $Q/b/ok ]; then
 fi
 P=$W/page; mkdir -p $P; cp $S/src/page/*.js $S/src/page/package*.json $P/
 (cd $P && npm ci --silent --no-audit --no-fund
- npx esbuild start.js --bundle --minify --format=iife --target=es2022 --alias:canvas=./empty.js --log-level=error --outfile=page.js)
-$Q/b/qjsc -C -ss -N qjsc_page -o $P/page_js.c $P/page.js
+ # every node would get a list for its listeners, a third of a page's memory; events.js keeps its own, only where there are some
+ sed -i 's/^    wm.set(this, new Map);$//' node_modules/linkedom/esm/interface/event-target.js && ! grep -q 'wm.set(this' node_modules/linkedom/esm/interface/event-target.js &&
+ npx esbuild start.js --bundle ${RBL_DEBUG:---minify} --format=iife --target=es2022 --alias:canvas=./canvas.js --log-level=error --outfile=page.js)
+$Q/b/qjsc -C ${STRIP--ss} -N qjsc_page -o $P/page_js.c $P/page.js
 gcc $CF -Os $WARN -I$Q -D_GNU_SOURCE -c $S/src/page/main.c -o $P/main.o
 gcc $CF -Os -c $P/page_js.c -I$Q -o $P/page_js.o
 gcc $LD -o $OUT/rbl-page $P/main.o $P/page_js.o $Q/b/libqjs.a -lm -lpthread

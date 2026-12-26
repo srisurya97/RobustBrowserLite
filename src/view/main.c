@@ -3,10 +3,12 @@
  *
  *   rbl-view --frame <file> [--size 720x1280] [--white] [--accent a6b85c] [--ca file] [--own-ports] [address]
  * The picture is in <file>, 4 bytes a pixel (blue, green, red, nothing). Words on stdin and stdout, a line each:
- *   in:  touch <x> <y> <0|1>   go <address>   back   reload   quit
+ *   in:  touch <x> <y> <0|1>   go <address>   type <field> <words>   back   reload   quit
  *   out: frame                 the picture changed
  *        ask <address>         the address line was tapped: the host shows its keyboard and answers with go
+ *        edit <field> <kind> <value>   a field was tapped (kind 1: a password); the host answers with type
  *        page <title>          a page is on the screen
+ *        ready                 it is loaded, its scripts have run
  *        home                  the browser is left */
 #include <errno.h>
 #include <fcntl.h>
@@ -31,11 +33,11 @@ LV_FONT_DECLARE(rb_font_reg_32)
 #define VIEW_Y (TOP + ADDR + 14)
 #define VIEW_H (H - VIEW_Y - NAV)
 #define URL_MAX_LEN 4096
-#define MAX_BODY (8u << 20)
 
 static int W = 720, H = 1280;
 static char dir[512], ca[512] = "/etc/ssl/cert.pem";
 static bool own_ports, changed;
+static bool finger_moved;
 static lv_obj_t *view, *page, *title_l, *url_l, *spin, *again;
 static doc D;
 static char now[URL_MAX_LEN], want[URL_MAX_LEN];
@@ -44,24 +46,24 @@ static int nhist;
 static bool going_back;
 static int32_t back_y;
 
-/* ---- a child program with a pipe in and out ---- */
-typedef struct { pid_t pid; int in, out; char *send; size_t nsend, sent; char *got; size_t ngot, cap, max; } child;
+/* ---- a child program: records in, records out ---- */
+typedef struct { pid_t pid; int in, out; char *q; size_t nq, sent, cq; char *got; size_t ngot, cap; } child;
 static child net = {.in = -1, .out = -1}, pg = {.in = -1, .out = -1};
 
 static void child_end(child *c) {
     if (c->in >= 0) close(c->in);
     if (c->out >= 0) close(c->out);
     if (c->pid > 0) { kill(c->pid, SIGKILL); waitpid(c->pid, NULL, 0); }
-    free(c->send); free(c->got);
+    free(c->q); free(c->got);
     *c = (child){.in = -1, .out = -1};
 }
-static bool child_start(child *c, const char *name, char *const args[], char *send, size_t n, size_t max) {
+static void child_start(child *c, const char *name, char *const args[]) {
     int a[2], b[2];
     char path[640];
     child_end(c);
     snprintf(path, sizeof path, "%s/%s", dir, name);
-    if (pipe2(a, O_CLOEXEC)) { free(send); return false; }
-    if (pipe2(b, O_CLOEXEC)) { close(a[0]); close(a[1]); free(send); return false; }
+    if (pipe2(a, O_CLOEXEC)) return;
+    if (pipe2(b, O_CLOEXEC)) { close(a[0]); close(a[1]); return; }
     if (!(c->pid = fork())) {
         char *env[] = {"PATH=/none", NULL};
         dup2(a[0], 0); dup2(b[1], 1);
@@ -69,29 +71,46 @@ static bool child_start(child *c, const char *name, char *const args[], char *se
         _exit(127);
     }
     close(a[0]); close(b[1]);
-    c->in = a[1]; c->out = b[0]; c->send = send; c->nsend = n; c->max = max;
+    c->in = a[1]; c->out = b[0];
     fcntl(c->in, F_SETFL, O_NONBLOCK); fcntl(c->out, F_SETFL, O_NONBLOCK);
-    return c->pid > 0;
 }
-/* moves what can be moved now; true: its output has ended */
-static bool child_work(child *c) {
-    while (c->in >= 0) {
-        ssize_t n = c->sent < c->nsend ? write(c->in, c->send + c->sent, c->nsend - c->sent) : 0;
+static bool room(char **p, size_t *cap, size_t need) {
+    size_t c = *cap ? *cap : 65536;
+    if (need <= *cap) return true;
+    while (c < need) c *= 2;
+    char *m = realloc(*p, c);
+    if (!m) return false;
+    *p = m; *cap = c;
+    return true;
+}
+static void push(child *c) {
+    while (c->in >= 0 && c->sent < c->nq) {
+        ssize_t n = write(c->in, c->q + c->sent, c->nq - c->sent);
         if (n > 0) c->sent += (size_t)n;
-        else if (n < 0 && errno == EAGAIN) break;
-        else { close(c->in); c->in = -1; free(c->send); c->send = NULL; }
+        else if (n < 0 && (errno == EAGAIN || errno == EINTR)) return;
+        else { close(c->in); c->in = -1; }
     }
+    if (c->cq > 1 << 20) { free(c->q); c->q = NULL; c->cq = 0; }
+    c->nq = c->sent = 0;
+}
+static void tell2(child *c, uint8_t type, uint8_t a, uint32_t id, const char *s, size_t len, const char *s2, size_t len2) {
+    rbl_rec r = {.type = type, .a = a, .id = id, .len = (uint32_t)(len + len2)};
+    if (c->in < 0 || !room(&c->q, &c->cq, c->nq + sizeof r + len + len2)) return;
+    memcpy(c->q + c->nq, &r, sizeof r); memcpy(c->q + c->nq + sizeof r, s, len);
+    if (len2) memcpy(c->q + c->nq + sizeof r + len, s2, len2);
+    c->nq += sizeof r + len + len2;
+    push(c);
+}
+static void tell_to(child *c, uint8_t type, uint8_t a, uint32_t id, const char *s, size_t len) { tell2(c, type, a, id, s, len, NULL, 0); }
+/* reads what is there; false: the program has ended */
+static bool pull(child *c) {
     while (c->out >= 0) {
-        if (c->ngot + 65536 > c->cap) {
-            size_t cap = c->cap ? c->cap * 2 : 1 << 18;
-            char *m = c->ngot > c->max ? NULL : realloc(c->got, cap);
-            if (!m) return true;
-            c->got = m; c->cap = cap;
-        }
-        ssize_t n = read(c->out, c->got + c->ngot, c->cap - c->ngot - 1);
+        if (c->ngot > 4 * (size_t)RBL_MAX_GOT) return false;
+        if (!room(&c->got, &c->cap, c->ngot + 65536)) return false;
+        ssize_t n = read(c->out, c->got + c->ngot, c->cap - c->ngot);
         if (n > 0) c->ngot += (size_t)n;
-        else if (n < 0 && errno == EAGAIN) return false;
-        else return true;
+        else if (n < 0 && errno == EINTR) continue;
+        else return n < 0 && errno == EAGAIN;
     }
     return false;
 }
@@ -115,21 +134,25 @@ static void anchor(const char *id) {
     int32_t y = doc_anchor(&D, id);
     if (y >= 0) to_y(y);
 }
+static bool newer;   /* this page was shown before: it has changed itself */
+static uint32_t npage;
 static void show(char *mem, size_t len) {
+    static char last[256];
     char t[256];
-    doc_free(&D);
-    if (!doc_read(&D, mem, len)) return;
+    doc old = D;
+    if (!doc_read(&D, mem, len)) { doc_free(&old); return; }
+    if (newer) doc_keep(&D, &old);
+    doc_free(&old);
     relayout();
     snprintf(t, sizeof t, "%.*s", (int)(D.title_len < 200 ? D.title_len : 200), D.title_len ? D.title : host_of(now));
     lv_label_set_text(title_l, t);
     lv_label_set_text(url_l, host_of(now));
     title_fit();
+    if (!newer || strcmp(t, last)) { snprintf(last, sizeof last, "%s", t); say("page", t); }
     char *h = strchr(now, '#');
-    to_y(going_back ? back_y : 0);
-    if (h && !going_back) anchor(h + 1);
-    going_back = false;
-    busy(false);
-    say("page", t);
+    if (!newer) { to_y(going_back ? back_y : 0); if (h && !going_back) anchor(h + 1); }
+    else if (going_back && lv_obj_get_scroll_y(view) < back_y && !finger_moved) to_y(back_y);   /* what stood there has come */
+    newer = true;
 }
 static char *rec(char *p, uint8_t type, uint8_t a, uint16_t b, const char *s) {
     rbl_rec r = {.type = type, .a = a, .b = b, .len = (uint32_t)strlen(s)};
@@ -141,25 +164,32 @@ static void tell(const char *head, const char *text) {   /* our own page: what w
     if (!m) return;
     p = rec(p, R_TITLE, 0, 0, head);
     p = rec(p, R_BLOCK, B_PARA, 0, ""); p = rec(p, R_TEXT, 0, 0, text); p = rec(p, R_END, 0, 0, "");
+    newer = false;
     show(m, (size_t)(p - m));
+    busy(false); say("ready", "");
 }
 
 /* ---- going somewhere ---- */
-static void load(const char *url) {
+static int jumps;   /* pages that sent on to others since the last tap */
+static lv_timer_t *patience; static char instead[URL_MAX_LEN];
+static void impatient_no_more(void) { if (patience) { lv_timer_delete(patience); patience = NULL; } }
+static void request(const char *url, const char *req, size_t len) {   /* a whole request as M_FETCH has it */
     char u[URL_MAX_LEN];
     snprintf(u, sizeof u, "%s", url);   /* url may be want itself */
     snprintf(want, sizeof want, "%s", u);
     char *h = strchr(u, '#');
     if (h) *h = 0;
-    char *line = malloc(strlen(u) + 2);
-    if (!line) return;
-    size_t n = (size_t)sprintf(line, "%s\n", u);
     char *args[] = {"rbl-net", "--ca", ca, own_ports ? "--own-ports" : NULL, NULL};
+    impatient_no_more();
     child_end(&pg);
-    child_start(&net, "rbl-net", args, line, n, MAX_BODY + 65536);
+    child_start(&net, "rbl-net", args);
+    npage++;
+    if (req) tell_to(&net, M_GET, 0, 0, req, len);
+    else { char q[URL_MAX_LEN + 16]; int n = snprintf(q, sizeof q, "GET\n%s\n\n", u); tell_to(&net, M_GET, 0, 0, q, (size_t)n); }
     lv_label_set_text(url_l, host_of(u));
     busy(true);
 }
+static void load(const char *url) { request(url, NULL, 0); }
 static void remember(void) {
     if (!*now) return;
     if (nhist == 64) { free(hist[0].url); memmove(hist, hist + 1, 63 * sizeof *hist); nhist--; }
@@ -170,9 +200,23 @@ static void go(const char *url) {   /* from the address line or a link */
     while (*url == ' ') url++;
     if (!*url || strlen(url) > URL_MAX_LEN - 16) return;
     snprintf(u, sizeof u, "%s%s", strstr(url, "://") ? "" : "https://", url);
-    going_back = false;
+    going_back = false; jumps = 0;
     remember();
     load(u);
+}
+static bool web(const char *u) { return !strncmp(u, "http://", 7) || !strncmp(u, "https://", 8); }
+/* the page wants to go somewhere: by a tap, a form or by itself */
+static void sent_on(const char *s, size_t len) {
+    char u[URL_MAX_LEN];
+    const char *a = memchr(s, '\n', len), *e = a ? memchr(a + 1, '\n', len - (size_t)(a + 1 - s)) : NULL;
+    if (!e || (size_t)(e - a) > sizeof u - 1) return;
+    impatient_no_more();
+    snprintf(u, sizeof u, "%.*s", (int)(e - a - 1), a + 1);
+    if (*u == '#') { anchor(u + 1); return; }
+    if (!web(u) || ++jumps > 10) return;
+    if (finger_moved || jumps < 2) { going_back = false; remember(); }   /* a page that only sends on is no step back */
+    char *h = strchr(u, '#');
+    if (h || !strncmp(s, "GET\n", 4)) load(u); else request(u, s, len);
 }
 static void back(void) {
     if (!nhist) return;
@@ -208,39 +252,47 @@ static bool is_utf8(const char *s, size_t n) {
     }
     return true;
 }
-static void fetched(void) {
-    char *f[5], *p = net.got, *end = net.got + net.ngot, text[1200];
+static unsigned long page_memory(void) {   /* MiB: 60 % of what is free, 256 to 1024 */
+    unsigned long kb = 0;
+    char l[128];
+    FILE *f = fopen("/proc/meminfo", "re");
+    while (f && fgets(l, sizeof l, f)) if (sscanf(l, "MemAvailable: %lu", &kb) == 1) break;
+    if (f) fclose(f);
+    unsigned long m = kb / 1024 * 6 / 10;
+    return m < 256 ? 256 : m > 1024 ? 1024 : m;
+}
+static void page_came(char *p, size_t len) {   /* the page itself; p ends with a 0 */
+    char *f[5], *end = p + len, text[1200];
     for (int i = 0; i < 5; i++) {
-        char *nl = p ? memchr(p, '\n', (size_t)(end - p)) : NULL;
-        if (!nl) { child_end(&net); snprintf(now, sizeof now, "%s", want); tell("no answer", "The network part ended without an answer."); return; }
+        char *nl = memchr(p, '\n', (size_t)(end - p));
+        if (!nl) return;
         f[i] = p; *nl = 0; p = nl + 1;
+        if (!strcmp(f[i], "-")) *f[i] = 0;
     }
-    if (p < end) p++;   /* the empty line */
+    char *b = *p == '\n' ? p + 1 : strstr(p, "\n\n");
+    if (!b) return;
+    if (*p != '\n') b += 2;
     long long size = atoll(f[3]);
     char *h = strchr(want, '#');
     snprintf(now, sizeof now, "%s%s", *f[1] ? f[1] : want, h && !strchr(f[1], '#') ? h : "");
-    if (*f[4]) {
-        snprintf(text, sizeof text, "%s: %s.", host_of(now), f[4]);
-        child_end(&net); tell("this page did not open", text); return;
-    }
+    if (*f[4]) { snprintf(text, sizeof text, "%s: %s.", host_of(now), f[4]); tell("this page did not open", text); return; }
     bool html = !*f[2] || strcasestr(f[2], "html"), plain = !strncasecmp(f[2], "text/", 5) || strcasestr(f[2], "json") || strcasestr(f[2], "xml");
     if (!html && !plain) {
         if (size >= 0) snprintf(text, sizeof text, "%s, %lld.%lld MB.", f[2], size / 1000000, size / 100000 % 10);
         else snprintf(text, sizeof text, "%s.", f[2]);
-        child_end(&net); tell("a file, not a page", text); return;
+        tell("a file, not a page", text); return;
     }
-    size_t n = (size_t)(end - p);
-    if (!n) { snprintf(text, sizeof text, "%s answered %s, without a page.", host_of(now), f[0]); child_end(&net); tell("an empty page", text); return; }
-    char *own = is_utf8(p, n) ? NULL : to_utf8(p, n, &n);
-    const char *src = own ? own : p;
+    size_t n = (size_t)(end - b);
+    if (!n) { snprintf(text, sizeof text, "%s answered %s, without a page.", host_of(now), f[0]); tell("an empty page", text); return; }
+    char *own = is_utf8(b, n) ? NULL : to_utf8(b, n, &n);
+    const char *src = own ? own : b;
+    newer = false; finger_moved = false;
     if (html) {
-        size_t ul = strlen(f[1]);
-        char *in = malloc(ul + 1 + n);
-        if (in) {
-            memcpy(in, f[1], ul); in[ul] = '\n'; memcpy(in + ul + 1, src, n);
-            char *args[] = {"rbl-page", NULL};
-            child_start(&pg, "rbl-page", args, in, ul + 1 + n, RBL_MAX_DOC + 65536);
-        }
+        char most[16], *args[] = {"rbl-page", most, NULL}, url[URL_MAX_LEN + 1];
+        int k = snprintf(url, sizeof url, "%s\n", now);
+        snprintf(most, sizeof most, "%lu", page_memory());
+        child_start(&pg, "rbl-page", args);
+        tell2(&pg, M_OPEN, 0, 0, url, (size_t)k, src, n);
     } else {
         char *m = malloc(n + 4 * sizeof(rbl_rec)), *q = m;
         if (m) {
@@ -248,20 +300,85 @@ static void fetched(void) {
             q = rec(q, R_BLOCK, B_PRE, 0, "");
             memcpy(q, &r, sizeof r); memcpy(q + sizeof r, src, n); q += sizeof r + n;
             q = rec(q, R_END, 0, 0, "");
-            child_end(&net); free(own); show(m, (size_t)(q - m)); return;
+            show(m, (size_t)(q - m)); busy(false); say("ready", "");
         }
     }
-    free(own); child_end(&net);
+    free(own);
 }
-static void flattened(void) {
-    if (pg.ngot < sizeof(rbl_rec)) { child_end(&pg); tell("this page did not open", "The page part ended without a result."); return; }
-    char *m = pg.got; size_t n = pg.ngot;
-    pg.got = NULL;
-    child_end(&pg);
-    show(m, n);
+static bool same_site(const char *a, const char *b) {
+    size_t n = (size_t)(host_of(a) - a);
+    n += strcspn(a + n, "/?#");
+    return !strncmp(a, b, n) && (!b[n] || strchr("/?#", b[n]));
+}
+/* every whole record that has come from a program */
+static void from_net(void) {
+    bool alive = pull(&net);
+    size_t at = 0;
+    uint32_t mine = npage;
+    for (rbl_rec r; net.ngot - at >= sizeof r;) {
+        memcpy(&r, net.got + at, sizeof r);
+        if (r.len > RBL_MAX_GOT) { alive = false; break; }
+        if (net.ngot - at < sizeof r + r.len) break;
+        char *s = net.got + at + sizeof r;
+        at += sizeof r + r.len;
+        if (r.type != M_GOT) continue;
+        if (r.id) { tell_to(&pg, M_REPLY, 0, r.id, s, r.len); continue; }
+        char *m = malloc(r.len + 1ul);
+        if (m) { memcpy(m, s, r.len); m[r.len] = 0; page_came(m, r.len); free(m); }
+        if (mine != npage) return;
+    }
+    if (at) memmove(net.got, net.got + at, net.ngot -= at);
+    if (net.cap > 4 << 20 && !net.ngot) { free(net.got); net.got = NULL; net.cap = 0; }
+    if (!alive) { bool waits = net.pid && !pg.pid && !newer; child_end(&net); if (waits) { snprintf(now, sizeof now, "%s", want); tell("no answer", "The network part ended without an answer."); } }
+}
+static void from_page(void) {
+    static size_t seen;        /* how far the records at the front, a document not yet whole, were looked at */
+    static uint32_t of;
+    bool alive = pull(&pg);
+    uint32_t mine = npage;
+    if (of != npage) { of = npage; seen = 0; }
+    for (rbl_rec r; pg.ngot - seen >= sizeof r;) {
+        memcpy(&r, pg.got + seen, sizeof r);
+        if (r.len > RBL_MAX_DOC) { alive = false; break; }
+        size_t all = sizeof r + r.len;
+        if (pg.ngot - seen < all) break;
+        char *s = pg.got + seen + sizeof r;
+        if (r.type <= R_DOC_LAST) {
+            seen += all;
+            if (r.type != R_END) { if (seen > RBL_MAX_DOC + 65536) { alive = false; break; } continue; }
+            char *m = malloc(seen);
+            if (m) { memcpy(m, pg.got, seen); show(m, seen); }
+            memmove(pg.got, pg.got + seen, pg.ngot -= seen); seen = 0;
+            continue;
+        }
+        char *c = malloc(r.len + 1ul);
+        if (c) { memcpy(c, s, r.len); c[r.len] = 0; }
+        memmove(pg.got + seen, pg.got + seen + all, pg.ngot - seen - all); pg.ngot -= all;
+        if (!c) continue;
+        if (r.type == M_FETCH && r.id && r.len <= RBL_MAX_GET) tell_to(&net, M_GET, 1, r.id, c, r.len);
+        else if (r.type == M_GO) sent_on(c, r.len);
+        else if (r.type == M_BUSY) { busy(r.a); if (!r.a) say("ready", ""); }
+        else if (r.type == M_URL && r.len < URL_MAX_LEN && web(c) && same_site(now, c) && strcmp(now, c)) {
+            if (r.a && finger_moved) remember();
+            snprintf(now, sizeof now, "%s", c); lv_label_set_text(url_l, host_of(now));
+        }
+        free(c);
+        if (mine != npage) return;
+    }
+    if (pg.cap > 4 << 20 && !pg.ngot) { free(pg.got); pg.got = NULL; pg.cap = 0; }
+    if (!alive) {   /* its program broke: what it showed stays, links still work */
+        child_end(&pg); busy(false);
+        if (!newer) tell("this page did not open", "The page part ended without a result."); else say("ready", "");
+    }
 }
 
 /* ---- drawing the page: only what is on the screen ---- */
+static bool narrow(lv_layer_t *l, const lv_area_t *clip, const lv_area_t *a) {   /* draw only inside a, too */
+    lv_area_t c = {LV_MAX(clip->x1, a->x1), LV_MAX(clip->y1, a->y1), LV_MIN(clip->x2, a->x2), LV_MIN(clip->y2, a->y2)};
+    if (c.x1 > c.x2 || c.y1 > c.y2) return false;
+    l->_clip_area = c;
+    return true;
+}
 static void draw_page(lv_event_t *e) {
     lv_layer_t *l = lv_event_get_layer(e);
     lv_area_t o, clip = l->_clip_area;
@@ -297,6 +414,35 @@ static void draw_page(lv_event_t *e) {
         ld.color = lv_color_hex(TH.muted); ld.text = D.open[b->item] ? LV_SYMBOL_UP : LV_SYMBOL_DOWN; ld.text_length = 3;
         lv_draw_label(l, &ld, &(lv_area_t){a.x2 - 62, a.y1 + 28, a.x2 - 10, a.y2});
     }
+    for (uint32_t i = 0; i < D.nthing; i++) {
+        const thing *t = &D.things[i];
+        lv_area_t a = {o.x1 + t->x, o.y1 + t->y, o.x1 + t->x + t->w - 1, o.y1 + t->y + t->h - 1};
+        if (a.y2 < clip.y1 || a.y1 > clip.y2) continue;
+        if (t->r->type == R_CHECK) {
+            bool ring = t->r->a & 2, yes = t->r->a & 1;
+            rd.bg_color = lv_color_hex(yes && !ring ? TH.accent : TH.bg); rd.border_color = lv_color_hex(yes ? TH.accent : TH.muted); rd.border_width = 4; rd.radius = ring ? 24 : R_IN;
+            lv_draw_rect(l, &rd, &a);
+            if (yes && ring) { rd.bg_color = lv_color_hex(TH.accent); rd.border_width = 0; lv_draw_rect(l, &rd, &(lv_area_t){a.x1 + 12, a.y1 + 12, a.x2 - 12, a.y2 - 12}); }
+            else if (yes) { ld.font = F_SMALL; ld.color = lv_color_hex(th_on(TH.accent)); ld.text = LV_SYMBOL_OK; ld.text_length = 3; lv_draw_label(l, &ld, &(lv_area_t){a.x1 + 9, a.y1 + 8, a.x2, a.y2}); }
+            rd.border_color = lv_color_hex(TH.edge);
+            continue;
+        }
+        bool main_one = t->r->type == R_BUTTON && t->r->a == 2;
+        rd.radius = R_TILE; rd.border_width = t->r->type == R_FIELD ? 2 : 0;
+        rd.bg_color = lv_color_hex(t->r->type == R_FIELD ? TH.card : main_one ? TH.accent : TH.raised);
+        lv_draw_rect(l, &rd, &a);
+        ld.font = F_ROW; ld.color = lv_color_hex(main_one ? th_on(TH.accent) : t->r->a == 1 && t->r->type == R_BUTTON ? TH.muted : TH.text);
+        if (t->r->type == R_BUTTON) { ld.text = t->s; ld.text_length = t->r->len; lv_area_t c = a; if (narrow(l, &clip, &c)) lv_draw_label(l, &ld, &(lv_area_t){a.x1 + 24, a.y1 + 20, a.x2 + 400, a.y2}); l->_clip_area = clip; continue; }
+        const char *nl = memchr(t->s, '\n', t->r->len);
+        uint32_t nv = t->r->len - (uint32_t)(nl + 1 - t->s);
+        static const char STARS[] = "****************";
+        if (!nv) { ld.color = lv_color_hex(TH.muted); ld.text = t->s; ld.text_length = (uint32_t)(nl - t->s); }
+        else if (t->r->a == 1) { ld.text = STARS; ld.text_length = nv < 16 ? nv : 16; }
+        else { const char *n2 = memchr(nl + 1, '\n', nv); ld.text = nl + 1; ld.text_length = n2 ? (uint32_t)(n2 - nl - 1) : nv; }
+        lv_area_t c = {a.x1 + 26, a.y1, a.x2 - 26, a.y2};
+        if (ld.text_length && narrow(l, &clip, &c)) lv_draw_label(l, &ld, &(lv_area_t){a.x1 + 26, a.y1 + 28, a.x2 + 4000, a.y2});
+        l->_clip_area = clip;
+    }
     /* runs are in reading order, so their y never falls: the first one on the screen by halving */
     uint32_t lo = 0, hi = D.nrun;
     while (lo < hi) { uint32_t m = (lo + hi) / 2; if (o.y1 + D.runs[m].y + 80 < clip.y1) lo = m + 1; else hi = m; }
@@ -305,12 +451,14 @@ static void draw_page(lv_event_t *e) {
         int32_t y = o.y1 + r->y, x = o.x1 + r->x;
         if (y > clip.y2 + 80) break;
         ld.font = r->font; ld.text = r->s; ld.text_length = r->len;
-        ld.color = lv_color_hex(r->link ? th_ink(TH.accent) : r->style & S_MUTED ? TH.muted : TH.text);
+        ld.color = lv_color_hex(r->link && !doc_link(&D, r->link)->r->a ? th_ink(TH.accent) : r->style & S_MUTED ? TH.muted : TH.text);
         lv_area_t a = {x, y, x + r->w + 4, y + r->font->line_height - 1};
         lv_draw_label(l, &ld, &a);
         if (r->style & S_BOLD) { a.x1++; a.x2++; lv_draw_label(l, &ld, &a); }   /* the fonts have one weight: drawn twice */
     }
 }
+static void too_slow(lv_timer_t *t) { (void)t; patience = NULL; char u[URL_MAX_LEN]; snprintf(u, sizeof u, "%s", instead); if (*u == '#') anchor(u + 1); else go(u); }
+static int32_t away(int32_t v, int32_t from, int32_t to) { return v < from ? from - v : v > to ? v - to : 0; }
 static void tap_page(lv_event_t *e) {
     lv_point_t p;
     lv_area_t o;
@@ -318,22 +466,44 @@ static void tap_page(lv_event_t *e) {
     lv_indev_get_point(lv_indev_active(), &p);
     lv_obj_get_coords(page, &o);
     p.x -= o.x1; p.y -= o.y1;
+    finger_moved = true; jumps = 0;
     for (uint32_t i = 0; i < D.nbar; i++)
         if (p.y >= D.bars[i].y && p.y < D.bars[i].y + D.bars[i].h) { D.open[D.bars[i].item] ^= 1; relayout(); return; }
-    const run *best = NULL;   /* the nearest link within a finger's width */
-    int32_t far = 26;
+    int32_t far = 26;         /* the nearest thing or link within a finger's width */
+    const thing *th = NULL;
+    for (uint32_t i = 0; i < D.nthing; i++) {
+        const thing *t = &D.things[i];
+        int32_t dx = away(p.x, t->x, t->x + t->w), dy = away(p.y, t->y, t->y + t->h), d = dx > dy ? dx : dy;
+        if (d < far) { far = d; th = t; }
+    }
+    const run *best = NULL;
     for (uint32_t i = 0; i < D.nrun; i++) {
         const run *r = &D.runs[i];
         if (!r->link) continue;
-        int32_t dx = p.x < r->x ? r->x - p.x : p.x > r->x + r->w ? p.x - r->x - r->w : 0;
-        int32_t bot = r->y + r->font->line_height, dy = p.y < r->y ? r->y - p.y : p.y > bot ? p.y - bot : 0;
-        if ((dx > dy ? dx : dy) < far) { far = dx > dy ? dx : dy; best = r; }
+        int32_t dx = away(p.x, r->x, r->x + r->w), dy = away(p.y, r->y, r->y + r->font->line_height), d = dx > dy ? dx : dy;
+        if (d < far) { far = d; best = r; }
+    }
+    if (th && !best) {
+        if (th->r->type == R_FIELD) {
+            const char *nl = memchr(th->s, '\n', th->r->len);
+            char v[4200];
+            snprintf(v, sizeof v, "%u %u %.*s", (unsigned)th->r->id, th->r->a, (int)(th->r->len - (uint32_t)(nl + 1 - th->s)), th->r->a == 1 ? "" : nl + 1);
+            say("edit", v);
+        } else if (th->r->type == R_CHECK || th->r->a != 1) tell_to(&pg, M_TAP, 0, th->r->id, "", 0);
+        return;
     }
     const item *k = best ? doc_link(&D, best->link) : NULL;
     if (!k || k->r->len >= URL_MAX_LEN) return;
     char u[URL_MAX_LEN];
     snprintf(u, sizeof u, "%.*s", (int)k->r->len, k->s);
-    if (*u == '#') anchor(u + 1); else go(u);
+    bool there = web(u) || *u == '#';
+    if ((k->r->b || !there) && pg.pid) {      /* its script may do something else with the tap; if it does not answer, the link counts */
+        tell_to(&pg, M_TAP, 0, k->r->id, "", 0);
+        impatient_no_more();
+        if (there && lv_obj_is_visible(spin)) { snprintf(instead, sizeof instead, "%s", u); patience = lv_timer_create(too_slow, 2500, NULL); lv_timer_set_repeat_count(patience, 1); }
+        return;
+    }
+    if (*u == '#') anchor(u + 1); else if (there) go(u);
 }
 
 /* ---- the screen, as RobustBoot's own (core/rb-ui/src/screens/02-widgets.c): title, card, page, back and home ---- */
@@ -439,6 +609,11 @@ static bool word(char *l, lv_indev_t *in) {
     int x, y, d;
     if (sscanf(l, "touch %d %d %d", &x, &y, &d) == 3) { finger.x = x; finger.y = y; finger.down = d; lv_indev_read(in); }
     else if (!strncmp(l, "go ", 3)) go(l + 3);
+    else if (!strncmp(l, "type ", 5)) {   /* only into a field that is on the page now */
+        char *w; unsigned long id = strtoul(l + 5, &w, 10);
+        if (*w == ' ') w++;
+        if (doc_field(&D, (uint32_t)id)) { finger_moved = true; jumps = 0; tell_to(&pg, M_TYPE, 0, (uint32_t)id, w, strlen(w)); }
+    }
     else if (!strcmp(l, "back")) back();
     else if (!strcmp(l, "reload")) reload();
     else if (!strcmp(l, "quit")) return false;
@@ -487,10 +662,11 @@ int main(int argc, char **argv) {
     for (;;) {
         uint32_t wait = lv_timer_handler();
         if (changed) { changed = false; puts("frame"); fflush(stdout); }
-        struct pollfd f[5] = {{0, POLLIN, 0}, {net.out, POLLIN, 0}, {pg.out, POLLIN, 0}, {net.in, POLLOUT, 0}, {pg.in, POLLOUT, 0}};
+        struct pollfd f[5] = {{0, POLLIN, 0}, {net.out, POLLIN, 0}, {pg.out, POLLIN, 0}, {net.sent < net.nq ? net.in : -1, POLLOUT, 0}, {pg.sent < pg.nq ? pg.in : -1, POLLOUT, 0}};
         poll(f, 5, wait > 30 ? 30 : (int)wait);
-        if (net.pid && child_work(&net)) fetched();
-        if (pg.pid && child_work(&pg)) flattened();
+        push(&net); push(&pg);
+        if (net.pid && f[1].revents) from_net();
+        if (pg.pid && f[2].revents && f[2].fd == pg.out) from_page();
         if (!f[0].revents) continue;
         ssize_t got = read(0, buf + have, sizeof buf - 1 - have);
         if (got == 0 || (got < 0 && errno != EAGAIN)) break;   /* the host is gone */

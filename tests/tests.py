@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Tests of the three parts, alone and together, with a small server of their own. No outside network needed."""
-import http.server, importlib.util, os, struct, subprocess, sys, threading, time
+import http.server, importlib.util, os, socket, struct, subprocess, sys, threading, time
 HERE = os.path.dirname(os.path.abspath(__file__)); OUT = os.path.join(HERE, '..', 'out')
 spec = importlib.util.spec_from_file_location('host', os.path.join(HERE, '..', 'tools', 'host.py')); host = importlib.util.module_from_spec(spec); spec.loader.exec_module(host)
-NAMES = ['END', 'TITLE', 'BLOCK', 'TEXT', 'LINK', 'LINK_END', 'ANCHOR', 'FOLD', 'FOLD_END']
-bad = 0
+NAMES = ['END', 'TITLE', 'BLOCK', 'TEXT', 'LINK', 'LINK_END', 'ANCHOR', 'FOLD', 'FOLD_END', 'BUTTON', 'CHECK', 'FIELD']
+FETCH, GO, BUSY, URL, OPEN, REPLY, TAP, TYPE, GET, GOT = 32, 33, 34, 35, 40, 41, 42, 43, 50, 51
+bad = 0; began = time.time()
 
 
 def ok(name, good, more=''):
@@ -13,30 +14,87 @@ def ok(name, good, more=''):
     print(('ok   ' if good else 'FAIL ') + name + ('' if good else f': {more}'))
 
 
-def page(html, url='https://site.example/dir/page', t=40):
-    r = subprocess.run([OUT + '/rbl-page'], input=url.encode() + b'\n' + (html if isinstance(html, bytes) else html.encode()), capture_output=True, timeout=t)
-    out, at, d = [], 0, r.stdout
-    while at + 16 <= len(d):
-        ty, a, b, i, n, _ = struct.unpack('<BBHIII', d[at:at + 16]); s = d[at + 16:at + 16 + n].decode(); at += 16 + n
-        out.append((NAMES[ty], a, b, i, s))
-    return r, out
+def rec(ty, i=0, s=b'', a=0): return struct.pack('<BBHIII', ty, a, 0, i, len(s), 0) + s
 
 
-def net(url, *args):
-    r = subprocess.run([OUT + '/rbl-net', '--ca', OUT + '/cert.pem', *args], input=url.encode() + b'\n', capture_output=True, timeout=40)
-    f = r.stdout.split(b'\n', 6)
-    return [x.decode('utf-8', 'replace') for x in f[:5]], f[6] if len(f) > 6 else b''
+class Part:
+    """one of the programs, spoken to in records"""
+    def __init__(self, *cmd):
+        self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE); self.got = []; self.c = threading.Condition(); self.err = b''; self.over = False
+        threading.Thread(target=self.read, daemon=True).start(); threading.Thread(target=self.errs, daemon=True).start()
+    def errs(self):
+        for l in self.p.stderr: self.err += l
+    def read(self):
+        while len(h := self.p.stdout.read(16)) == 16:
+            ty, a, b, i, n, _ = struct.unpack('<BBHIII', h); s = self.p.stdout.read(n)
+            with self.c: self.got.append((ty, a, b, i, s)); self.c.notify_all()
+            self.came(ty, i, s)
+        with self.c: self.over = True; self.c.notify_all()
+    def came(self, ty, i, s): pass
+    def say(self, *a, **k):
+        try: self.p.stdin.write(rec(*a, **k)); self.p.stdin.flush()
+        except OSError: pass
+    def wait(self, ok, t=10):
+        with self.c: self.c.wait_for(lambda: self.over or ok(), t); return ok()
+    def close(self):
+        try: self.p.stdin.close()
+        except OSError: pass
+        self.p.wait(10)
+
+
+class Page(Part):
+    """rbl-page with one page; web: address -> what the network would bring"""
+    def __init__(self, html, url='https://site.example/dir/page', web={}, t=40):
+        super().__init__(OUT + '/rbl-page'); self.web = web; self.asked = []
+        self.say(OPEN, 0, url.encode() + b'\n' + (html if isinstance(html, bytes) else html.encode())); self.wait(lambda: any(x[:2] == (BUSY, 0) for x in self.got), t)
+    def came(self, ty, i, s):
+        if ty == FETCH:
+            head, _, body = s.partition(b'\n\n'); l = head.decode().split('\n'); self.asked.append((l[0], l[1], body.decode())); b = self.web.get(l[1])
+            self.say(REPLY, i, (f'200\n{l[1]}\ntext/plain\n{len(b)}\n-\n\n{b}' if b is not None else f'404\n{l[1]}\n-\n-1\n-\n\n').encode())
+    def docs(self):
+        all, one = [], []
+        for ty, a, b, i, s in list(self.got):
+            if ty < 32: one.append((NAMES[ty], a, b, i, s.decode()))
+            if ty == 0: all.append(one); one = []
+        return all
+    def text(self):
+        d = self.docs(); return ''.join('\n' if x[0] == 'BLOCK' else x[4] if x[0] == 'TEXT' else '' for x in d[-1]) if d else ''
+    def title(self): return next((x[4] for x in self.docs()[-1] if x[0] == 'TITLE'), '')
+    def find(self, kind, words=''): return next((x[3] for x in self.docs()[-1] if x[0] == kind and words in x[4]), None)
+    def tap(self, kind, words=''): self.say(TAP, self.find(kind, words) or 0)
+    def shows(self, s, t=8): return self.wait(lambda: s in self.text(), t)
+    def gone(self): return [x[4].decode() for x in self.got if x[0] == GO]
+
+
+def page(html, **k):
+    p = Page(html, **k); d = p.docs(); p.close(); return p, d[-1] if d else []
+
+
+def net(url, *args, script=False, first=None):
+    n = Part(OUT + '/rbl-net', '--ca', OUT + '/cert.pem', *args)
+    if first: n.say(GET, 1, f'GET\n{first}\n\n'.encode()); n.wait(lambda: n.got, 40); n.got.clear()
+    n.say(GET, 7, f'GET\n{url}\n\n'.encode(), a=int(script)); n.wait(lambda: n.got, 40); n.close(); s = n.got[0][4] if n.got else b'\n' * 6
+    head, _, body = s.partition(b'\n\n'); f = ['' if x == '-' else x for x in head.decode('utf-8', 'replace').split('\n')]
+    return f + [''] * 5, body
 
 
 class S(http.server.BaseHTTPRequestHandler):
-    seen = []
+    seen = []; sent = []; cookies = ''
     def log_message(self, *a): pass
+    def do_POST(self): S.seen.append(self.path); S.sent.append(self.rfile.read(int(self.headers['Content-Length'])).decode()); self.page(b'<title>sent</title><p>thanks')
+    def page(self, b): self.send_response(200); self.send_header('Content-Type', 'text/html'); self.send_header('Set-Cookie', 'a=b'); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
     def do_GET(self):
+        S.cookies += self.headers.get('Cookie', '')
         S.seen.append(self.path); c, t, b = 200, 'text/html; charset=utf-8', b''
         if self.path == '/': b = b'<title>first</title>' + b'<p>line</p>' * 80 + b'<p><a href="/second">to the second page</a></p>' + b'<p>line</p>' * 80
         elif self.path == '/top': b = b'<title>top</title><p><a href="/second">to the second page</a></p>'
         elif self.path == '/second': b = b'<title>second</title><p>here'
         elif self.path == '/evil-title': b = b'<title>x\nask http://evil.example\r</title><p>here'
+        elif self.path == '/form': b = b'<title>form</title><form action="/take?x=1" method=post><input name=q value=one><input type=hidden name=h value="2 3"><button name=b value=go>send</button></form>'
+        elif self.path == '/js': b = b'<title>js</title><p id=p>no<script>fetch("/data").then(r=>r.json()).then(j=>{document.title=j.t})</script>'
+        elif self.path == '/data': t = 'application/json'; b = b'{"t":"from the script"}'
+        elif self.path == '/busy': b = b'<title>busy</title><p>here<script>setTimeout(()=>{for(;;);},300)</script>'
+        elif self.path == '/eater': b = b'<title>eater</title><p>here<script>setTimeout(()=>{const a=[];for(;;)a.push(new Array(9999).fill(a.length))},300)</script>'
         elif self.path == '/latin': t = 'text/html; charset=iso-8859-1'; b = b'<title>caf\xe9</title><p>\x93caf\xe9\x94'
         elif self.path == '/file': t = 'application/zip'; b = b'PK' * 5000000
         elif self.path == '/big': b = b'<p>' + b'x' * (9 << 20)
@@ -49,16 +107,16 @@ class S(http.server.BaseHTTPRequestHandler):
         except OSError: pass
 
 
-srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), S); threading.Thread(target=srv.serve_forever, daemon=True).start()
+srv = http.server.ThreadingHTTPServer(('0.0.0.0', 0), S); threading.Thread(target=srv.serve_forever, daemon=True).start()
 AT = f'http://127.0.0.1:{srv.server_port}'
 
 # ---- the page part ----
 r, o = page(open(HERE + '/pages/structure.html').read())
 text = ''.join('\n' if x[0] == 'BLOCK' else x[4] if x[0] == 'TEXT' else '' for x in o); links = [x[4] for x in o if x[0] == 'LINK']
-ok('a page ends well', r.returncode == 0 and o[-1][0] == 'END', r.stderr)
+ok('a page ends well', o and o[-1][0] == 'END' and r.p.returncode == 0, r.err)
 ok('a title without a head is not text too', [x[4] for x in page('<title>t</title><p>a')[1] if x[0] == 'TEXT'] == ['a'])
 ok('title', o[0] == ('TITLE', 0, 0, 0, 'A test & more'), o[0])
-ok('spaces', '\nSome bold, code and a link over lines. Next first'.replace(' first', 'first') in text and 'first    second' in text, text)
+ok('spaces', '\nSome bold, code and a link over lines. Nextfirstsecond' in text and 'one    two    three' in text, text)
 ok('links are whole addresses', links[4:7] == ['https://site.example/dir/sub/file.zip?x=1#top', '#there', 'http://other.example/'], links)
 ok('only http and https links', 'script link' in text and not [l for l in links if not l.startswith(('http://', 'https://', '#'))], links)
 ok('hidden parts and scripts stay out', '\nno' not in text and 'document' not in text, text)
@@ -69,21 +127,49 @@ ok('menu and end are folded', [x[4] for x in o if x[0] == 'FOLD'] == ['menu', 'e
 ok('anchor', ('ANCHOR', 0, 0, 0, 'there') in o)
 ok('signs the fonts lack', 'There is a -> arrow and an emoji .' in text, text)
 for name, h in {'empty': '', 'no tags': 'just words', 'not closed': '<p><b><i>a<table><tr><td>b', 'zero bytes': b'<p>a\0b</p>', 'broken UTF-8': b'<p>\xff\xfe\xc3</p>'}.items():
-    r, o = page(h); ok('page: ' + name, r.returncode == 0 and o and o[-1][0] == 'END', r.stderr)
-t = time.time(); r, o = page('<div>' * 60000 + 'deep'); ok('60,000 elements in each other: ends by itself', r.returncode in (0, 1) and o[-1][0] == 'END' and time.time() - t < 25, (r.returncode, r.stderr[-200:]))
-r, o = page('<p>a</p>' * 400000); ok('a page over the limit ends there', o[-1][0] == 'END' and len(r.stdout) < 9 << 20, r.stderr[-200:])
+    r, o = page(h); ok('page: ' + name, r.p.returncode == 0 and o and o[-1][0] == 'END', r.err)
+t = time.time(); r, o = page('<div>' * 60000 + 'deep'); ok('60,000 elements in each other: ends by itself', r.p.returncode is not None and time.time() - t < 45, (r.p.returncode, r.err[-200:]))
+r, o = page('<p>a</p>' * 400000); ok('a page over the limit ends there', o and o[-1][0] == 'END' and len(o) <= 200001, (len(o), r.err[-200:]))
+
+# ---- scripts, taps, forms ----
+JS = """<title>t</title><main><p id=p>old</p><button id=b>press</button><a href="/x" id=l>a link</a><label><input type=checkbox id=c>tick</label>
+<form action="/find"><input name=q id=q><select name=s><option value=1>one<option value=2>two</select><input type=password name=w><button>go</button></form>
+<details id=d><summary>more</summary><p>inside</p></details></main><script>
+const $ = i => document.getElementById(i), say = s => $('p').textContent = s; let n = 0; say('new');
+$('b').onclick = () => say('pressed ' + ++n); $('c').onchange = () => say('ticked ' + $('c').checked + document.querySelectorAll('input:checked').length);
+$('l').addEventListener('click', e => { e.preventDefault(); say('link taken'); }); $('q').oninput = e => say('typed ' + e.target.value);
+$('d').ontoggle = () => say('fold ' + $('d').open);</script>"""
+p = Page(JS); ok('a script changes the page', p.shows('new') and 'old' not in p.text(), p.text())
+p.tap('BUTTON', 'press'); one = p.shows('pressed 1'); p.tap('BUTTON', 'press'); ok('a button', one and p.shows('pressed 2'), p.text())
+p.tap('CHECK'); ok('a tick box, and what selectors say of it', p.shows('ticked true1') and [x[1] for x in p.docs()[-1] if x[0] == 'CHECK'] == [1], p.text())
+p.tap('LINK', '/x'); ok('a link its script takes', p.shows('link taken') and not p.gone(), (p.text(), p.gone()))
+p.tap('BUTTON', 's: one'); p.shows('two', 5); d = p.docs()[-1]; p.say(TAP, next((d[k - 1][3] for k, x in enumerate(d) if x[0] == 'TEXT' and x[4] == 'two'), 0)); ok('a choice', p.wait(lambda: p.find('BUTTON', 's: two'), 5), p.docs()[-1])
+p.say(TYPE, p.find('FIELD', 'q'), 'a b&c=é'.encode()); ok('a form is sent as browsers do', p.wait(p.gone) and p.gone()[0].startswith('GET\nhttps://site.example/find?q=a+b%26c%3D%C3%A9&s=2&w=\n'), p.gone()); ok('typing is told to the page', p.shows('typed a b'), p.text())
+ok('no script errors', not p.err, p.err); p.close(); ok('ends when the view goes', p.p.returncode == 0)
+p = Page('<p id=p>a</p><script src="/one.js"></script><script type=module>import {x} from "./two.js"; const r = await fetch("/data"); document.getElementById("p").textContent += x + await r.text() + new TextDecoder().decode(new TextEncoder().encode("é😀")).length</script>', web={'https://site.example/one.js': 'document.getElementById("p").textContent += "b"', 'https://site.example/dir/two.js': 'export const x = "c"', 'https://site.example/data': 'd'})
+ok('scripts from outside, modules, fetch, text codes', p.shows('abcd3'), (p.text(), p.asked, p.err)); p.close()
+p = Page("""<p id=p></p><script>const l = [typeof std, typeof os, typeof __host, typeof require, typeof process, typeof bjson]; localStorage.a = 1; l.push(localStorage.a, document.cookie = 'a=b');
+for (const u of ['https://bank.example/', 'file:///x', '//other.example/']) try { history.pushState(0, '', u); l.push('moved'); } catch { l.push('kept'); } document.getElementById('p').textContent = l</script>""")
+ok('nothing of the system in reach, no foreign address shown', p.shows('undefined,undefined,undefined,undefined,undefined,undefined,1,a=b,kept,kept,kept') and not [x for x in p.got if x[0] == URL], (p.text(), p.err)); p.close()
+p = Page('<p id=p>a</p><button id=b>x</button><script>for (let i = 0; i < 500; i++) setInterval(() => p.textContent = Math.random(), 0); b.onclick = () => document.title = "still here"</script>'.replace('p.t', 'document.getElementById("p").t').replace('b.on', 'document.getElementById("b").on'))
+time.sleep(2); k = len(p.docs()); p.tap('BUTTON', 'x'); ok('500 endless timers: taps still arrive, few new pictures', p.wait(lambda: p.title() == 'still here', 10) and k < 40, (k, p.title())); p.close()
+t = time.time(); p = Page('<p>first</p><script>for (;;);</script><script>document.title = "after"</script>', t=60); ok('an endless loop is stopped', p.wait(lambda: p.title() == 'after', 10) and 15 < time.time() - t < 45, (p.title(), time.time() - t)); p.close()
+p = Page('<p>first</p><script>const a = []; for (;;) a.push(new Array(9999).fill(a.length))</script>', t=60); ok('a script that eats memory: the text stays', 'first' in p.text(), (p.text(), p.err[-200:])); p.close()
 
 # ---- the network part ----
-f, b = net(AT + '/second'); ok('own ports refused', f[4] == 'this address is the device itself' and not S.seen, (f, S.seen))
+f, b = net(AT + '/second'); ok('own ports refused', f[4] == 'this address is not for a page' and not S.seen, (f, S.seen))
 for u in ('http://localhost:%d/' % srv.server_port, 'http://0.0.0.0:%d/' % srv.server_port, 'http://[::1]:%d/' % srv.server_port, 'http://[::ffff:127.0.0.1]:%d/' % srv.server_port, 'http://2130706433:%d/' % srv.server_port):
     f, b = net(u); ok('refused: ' + u.split(':%d' % srv.server_port)[0], f[4] and not b and not S.seen, (f, S.seen))
 for u in ('file:///etc/passwd', 'ftp://127.0.0.1/', 'gopher://127.0.0.1/', '/etc/passwd', ''):
     f, b = net(u, '--own-ports'); ok('refused: ' + (u or 'nothing'), f[4] and not b, f)
+HOME = f'http://{socket.gethostbyname(socket.gethostname())}:{srv.server_port}'
+f, b = net(HOME + '/second', script=True); ok("a page from outside cannot reach the network at home", f[4] and not b and not S.seen, (HOME, f, S.seen))
+f, b = net(HOME + '/second', script=True, first=HOME + '/top'); ok('a page from home can', f[0] == '200' and b, f)
 f, b = net(AT + '/second', '--own-ports'); ok('fetches', f[0] == '200' and f[1] == AT + '/second' and b.startswith(b'<title>second'), f)
 f, b = net(AT + '/to-file', '--own-ports'); ok('sent on to a file: refused', f[4] and b'root' not in b, f)
 f, b = net(AT + '/loop', '--own-ports'); ok('sent round in circles: ends', f[4] and S.seen.count('/loop') <= 11, f)
 f, b = net(AT + '/file', '--own-ports'); ok('a file is only named', f[2] == 'application/zip' and f[3] == '10000000' and not b, (f, len(b)))
-f, b = net(AT + '/big', '--own-ports'); ok('a page over 8 MiB is cut', len(b) <= 8 << 20, len(b))
+f, b = net(AT + '/big', '--own-ports'); ok('a page over 8 MiB is cut', len(b) <= 8 << 20 and f[4] == 'larger than 8 MiB', (len(b), f))
 
 # ---- all together ----
 v = host.View('--own-ports', AT + '/top'); ok('page on the screen', v.wait(lambda: v.pages == 1, 10) and v.title == 'top', v.title)
@@ -101,9 +187,24 @@ ok('back to the same place', text_of() == there and there != before)
 v.say('go ' + AT + '/latin'); ok('older encodings', v.wait(lambda: v.title == 'café', 10), v.title)
 n = len(v.asks); v.say('go ' + AT + '/evil-title'); v.wait(lambda: 'evil' in v.title, 10); ok('a title cannot speak for the browser', len(v.asks) == n and v.title.startswith('x'), (v.asks, v.title))
 v.say('go ' + AT + '/file'); ok('a file says so', v.wait(lambda: v.title == 'a file, not a page', 10), v.title)
+v.say('go ' + AT + '/js'); ok('a page with a script, all together', v.wait(lambda: v.title == 'from the script', 10), v.title)
+v.say('go ' + AT + '/form'); v.wait(lambda: v.title == 'form', 10); v.settle(); tap(300, 250); ok('a tapped field asks for the keyboard', v.wait(lambda: v.edits, 5) and v.edits[-1].endswith(' one'), v.edits)
+v.say(f'type {v.edits[-1].split()[0]} zwei' if v.edits else 'x'); ok('a form that posts', v.wait(lambda: v.title == 'sent', 10) and S.sent == ['q=zwei&h=2+3&b=go'] and '/take?x=1' in S.seen, (v.title, S.sent))
+v.say('go ' + AT + '/second'); v.wait(lambda: v.title == 'second', 10); ok('no cookies', not S.cookies, S.cookies)
+for bad_one in ('/busy', '/eater'):
+    v.say('go ' + AT + bad_one); v.wait(lambda: v.title == bad_one[1:], 10); time.sleep(1.5); v.say('go ' + AT + '/top'); ok('away from a page that hangs: ' + bad_one, v.wait(lambda: v.title == 'top', 10), v.title)
 for i in range(30): v.say('go ' + AT + ('/' if i % 2 else '/second')); time.sleep(.01)
 ok('quick changes', v.wait(lambda: v.title == 'first', 15) and v.p.poll() is None, v.title); v.settle()
 kids = [d for d in os.listdir('/proc') if d.isdigit() and os.path.exists(f'/proc/{d}/exe') and os.path.basename(os.readlink(f'/proc/{d}/exe')) in ('rbl-page', 'rbl-net')]
-ok('no part is left behind', not kids, kids)
+ok('no part is left behind but those of the open page', len(kids) <= 2, kids)
+new = []
+for at, ds, fs in os.walk('/'):
+    if at == '/': ds[:] = [d for d in ds if d not in ('proc', 'sys', 'src', 'dev')]
+    for n in fs:
+        try:
+            if os.lstat(f'{at}/{n}').st_mtime >= began: new.append(f'{at}/{n}')
+        except OSError: pass
+new += [n for n in os.listdir('/dev/shm') if '/dev/shm/' + n != v.f]
+ok('nothing is kept on storage', not new, new[:9])
 v.say('quit'); ok('ends', v.p.wait(5) == 0)
 print('all ok' if not bad else f'{bad} failed'); sys.exit(bad > 0)

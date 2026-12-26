@@ -41,8 +41,20 @@ bool doc_read(doc *d, char *mem, size_t len) {
 }
 void doc_free(doc *d) {
     for (uint32_t i = 0; i < d->nit; i++) free((void *)d->it[i].r);
-    free(d->it); free(d->runs); free(d->bars); free(d->cards); free(d->lines); free(d->open); free(d->mem);
+    free(d->it); free(d->runs); free(d->bars); free(d->things); free(d->cards); free(d->lines); free(d->open); free(d->mem);
     memset(d, 0, sizeof *d);
+}
+static bool same(const item *a, const item *b) { return a->r->type == b->r->type && a->r->len == b->r->len && !memcmp(a->s, b->s, a->r->len); }
+void doc_keep(doc *d, const doc *old) {
+    uint32_t k = 0;
+    for (uint32_t i = 0; i < d->nit; i++) {
+        if (d->it[i].r->type != R_FOLD) continue;
+        for (uint32_t j = k; j < old->nit; j++) if (old->it[j].r->type == R_FOLD && same(&d->it[i], &old->it[j])) { d->open[i] = old->open[j]; k = j + 1; break; }
+    }
+}
+const thing *doc_field(const doc *d, uint32_t id) {
+    for (uint32_t i = 0; i < d->nthing; i++) if (d->things[i].r->type == R_FIELD && d->things[i].r->id == id) return &d->things[i];
+    return NULL;
 }
 /* ---- UTF-8, checked: a broken byte counts as one sign ---- */
 static uint32_t next(const char *s, uint32_t len, uint32_t *i) {
@@ -57,16 +69,19 @@ static uint32_t next(const char *s, uint32_t len, uint32_t *i) {
     return c;
 }
 /* ---- layout ---- */
-typedef struct { doc *d; int32_t x, y, left, right, lh; uint32_t first; bool any; } pen;
+typedef struct { doc *d; int32_t x, y, left, right, lh; uint32_t first, thing1; int32_t tall; bool any; } pen;
 
 static void line_end(pen *p, int32_t lh) {   /* runs of one line stand on one base line */
     doc *d = p->d;
-    int32_t base = 0;
+    int32_t base = 0, in = p->tall > lh ? (p->tall - lh) / 2 : 0;   /* words stand in the middle beside a button */
+    if (p->tall > lh) lh = p->tall;
     for (uint32_t i = p->first; i < d->nrun; i++) {
         int32_t up = d->runs[i].font->line_height - d->runs[i].font->base_line;
         if (up > base) base = up;
     }
-    for (uint32_t i = p->first; i < d->nrun; i++) d->runs[i].y = p->y + base - (d->runs[i].font->line_height - d->runs[i].font->base_line);
+    for (uint32_t i = p->first; i < d->nrun; i++) d->runs[i].y = p->y + in + base - (d->runs[i].font->line_height - d->runs[i].font->base_line);
+    for (uint32_t i = p->thing1; i < d->nthing; i++) d->things[i].y = p->y + (lh - d->things[i].h) / 2;
+    p->thing1 = d->nthing; p->tall = 0;
     p->y += lh; p->x = p->left; p->first = d->nrun; p->any = false;
 }
 static void put(pen *p, const char *s, uint32_t len, int32_t w, const lv_font_t *f, uint8_t style, uint32_t link, bool head) {
@@ -106,11 +121,11 @@ void doc_layout(doc *d, int32_t width) {
     uint8_t kind = B_PARA, level = 0, last = 255;
     uint32_t link = 0;
     bool in = false, boxed = false;   /* a block with text is open; a card is */
-    d->nrun = d->nbar = d->nline = d->ncard = 0; d->width = width; marks = 0;
+    d->nrun = d->nbar = d->nline = d->ncard = d->nthing = 0; d->width = width; marks = 0;
     for (uint32_t i = 0; i < d->nit; i++) {
         const rbl_rec *r = d->it[i].r;
         const char *s = d->it[i].s;
-        bool ends = r->type == R_BLOCK || r->type == R_FOLD || r->type == R_FOLD_END;
+        bool ends = r->type == R_BLOCK || r->type == R_FOLD || r->type == R_FOLD_END || r->type == R_FIELD;
         if (ends && in) {
             line_end(&p, p.lh);
             last = kind; in = false; link = 0;
@@ -140,9 +155,9 @@ void doc_layout(doc *d, int32_t width) {
             } else if (more && kind == B_ROW) {
                 if (grow(&d->lines, &d->cline, d->nline, sizeof *d->lines)) d->lines[d->nline++] = p.y + 14;
                 p.y += 30;
-            } else p.y += box || last == 255 ? 0 : kind == B_HEAD ? 34 : kind == B_ITEM && last == B_ITEM ? 8 : 18;
-            p.x = p.left; p.first = d->nrun; p.any = false;
-            if (kind == B_ITEM) {
+            } else p.y += box || last == 255 ? 0 : kind == B_HEAD ? 34 : kind == B_ITEM && last == B_ITEM ? (r->id == UINT32_MAX ? 2 : 10) : 18;
+            p.x = p.left; p.first = d->nrun; p.thing1 = d->nthing; p.tall = 0; p.any = false;
+            if (kind == B_ITEM && r->id != UINT32_MAX) {
                 const char *m = "•";
                 if (r->id && marks < 4096) { snprintf(mark[marks], sizeof mark[0], "%u.", (unsigned)r->id); m = mark[marks++]; }
                 int32_t w = 0;
@@ -152,6 +167,20 @@ void doc_layout(doc *d, int32_t width) {
                 put(&p, m, (uint32_t)strlen(m), w, F_ROW, S_MUTED, 0, false);
                 p.x = p.left; p.any = false;
             }
+        } else if (r->type == R_FIELD) {
+            const char *nl = memchr(s, '\n', r->len);
+            if (!nl) continue;
+            if (grow(&d->things, &d->cthing, d->nthing, sizeof *d->things)) d->things[d->nthing++] = (thing){EDGE, p.y + 14, width - 2 * EDGE, 92, r, s};
+            p.y += 14 + 92; last = B_PARA; p.thing1 = d->nthing;
+        } else if ((r->type == R_BUTTON || r->type == R_CHECK) && in) {
+            int32_t w = 48, h = 48;
+            if (r->type == R_BUTTON) { w = 48; h = 76; for (uint32_t k = 0; k < r->len;) w += lv_font_get_glyph_width(F_ROW, next(s, r->len, &k), 0); }
+            if (w > p.right - p.left) w = p.right - p.left;
+            if (p.any && d->nrun > p.first && d->runs[d->nrun - 1].x + d->runs[d->nrun - 1].w == p.x) p.x += 16;   /* right after a word */
+            if (p.x + w > p.right && p.any) line_end(&p, p.lh);
+            if (grow(&d->things, &d->cthing, d->nthing, sizeof *d->things)) d->things[d->nthing++] = (thing){p.x, p.y, w, h, r, s};
+            p.x += w + (r->type == R_BUTTON ? 12 : 8); p.any = true;
+            if (h + 12 > p.tall) p.tall = h + 12;
         } else if (r->type == R_LINK) link = i + 1;
         else if (r->type == R_LINK_END) link = 0;
         else if (r->type == R_TEXT && in) {

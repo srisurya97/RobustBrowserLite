@@ -6,18 +6,20 @@ tables and links, in RobustBoot's own look.
 
 | | |
 |---|---|
-| Size | 2.2 MB packed: three programs and the list of certificates |
-| Memory | 10 to 25 MB while a page opens, 5 MB while it is read (measured on a computer, pages without their JavaScript) |
+| Size | 2.3 MB packed: three programs and the list of certificates |
+| Memory | 15 to 55 MB with a usual page open, 85 to 120 MB with GitHub's long lists of releases (measured on a computer) |
+| Storage | nothing is kept: no cache, no cookies, no history. What a page saves is gone when it closes |
 | Runs on | arm64 Linux, no libraries needed, no graphics driver needed |
 
 <img src="docs/img/page.png" width="300" alt="A Wikipedia article in RobustBrowserLite">
+<img src="docs/img/lineageos.png" width="300" alt="The LineageOS download page in RobustBrowserLite">
 
 ## State
 | Step | |
 |---|---|
 | 1. Pages with text, links, lists, tables, code; back, reload, folded menus | done |
-| 2. The pages' own JavaScript, taps on buttons, forms | next |
-| 3. The sandbox: each part locked in by the kernel | |
+| 2. The pages' own JavaScript, buttons, tick boxes, choices, forms | done: the download pages of LineageOS, GitHub, SourceForge and crDroid show their files |
+| 3. The sandbox: each part locked in by the kernel | next |
 | 4. Downloads with resume and checksum, pictures | |
 | 5. On the phone, as RobustBoot's first add-on | |
 
@@ -35,7 +37,7 @@ tests/run.sh          the tests
 Three programs, so that a site's code never meets the network, the files or the screen: [docs/DESIGN.md](docs/DESIGN.md).
 
 ## What it will not do
-Video, web apps, sites that check for robots, the exact design of a page. Its letters are Latin ones: other scripts show as boxes.
+Signing in (it keeps no cookies), video, large web apps, sites that check for robots, the exact design of a page. Its letters are Latin ones: other scripts show as boxes.
 
 ## License
 [GNU General Public License, version 2](LICENSE), as RobustBoot. Parts made by others keep their own: [CREDITS.md](CREDITS.md).
