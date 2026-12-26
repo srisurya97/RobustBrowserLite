@@ -26,7 +26,9 @@ tables and links, in RobustBoot's own look.
 | 4. Downloads with resume and checksum, pictures, going on in the background | done |
 | 5. On the phone, as RobustBoot's first add-on | done: one signed zip for RobustBoot 0.7.1 or newer |
 
-It runs on a computer so far, not in RobustBoot.
+## Install
+RobustBoot 0.7.1 or newer. Copy the zip from [Releases](https://github.com/srisurya97/RobustBrowserLite/releases) to the SD card, then
+in RobustBoot: **install**, the zip, **add**. It is then in **add-ons** on Home. Nothing on the phone's partitions is changed.
 
 ## Try it
 On an arm64 computer with Docker (a Mac with Apple's chip):
