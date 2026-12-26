@@ -105,6 +105,7 @@ class S(http.server.BaseHTTPRequestHandler):
         S.seen.append(self.path); c, t, b = 200, 'text/html; charset=utf-8', b''
         if self.path == '/': b = b'<title>first</title>' + b'<p>line</p>' * 80 + b'<p><a href="/second">to the second page</a></p>' + b'<p>line</p>' * 80
         elif self.path == '/top': b = b'<title>top</title><p><a href="/second">to the second page</a></p>'
+        elif self.path.startswith('/search?'): b = b'<title>Google Search</title><noscript><a href="/httpservice/retry/enablejs">x</a></noscript><p>If you have trouble' if 'plain' not in self.path else b'<title>results</title><p>one'
         elif self.path == '/second': b = b'<title>second</title><p>here'
         elif self.path == '/evil-title': b = b'<title>x\nask http://evil.example\r</title><p>here'
         elif self.path == '/form': b = b'<title>form</title><form action="/take?x=1" method=post><input name=q value=one><input type=hidden name=h value="2 3"><button name=b value=go>send</button></form>'
@@ -299,6 +300,12 @@ ok('back to the same place', text_of() == there and there != before)
 v.say('go ' + AT + '/latin'); ok('older encodings', v.wait(lambda: v.title == 'café', 10), v.title)
 n = len(v.asks); v.say('go ' + AT + '/evil-title'); v.wait(lambda: 'evil' in v.title, 10); ok('a title cannot speak for the browser', len(v.asks) == n and v.title.startswith('x'), (v.asks, v.title))
 v.say('go ' + AT + '/file'); ok('a file is offered, the page stays', v.wait(lambda: v.offers == ['file'], 10) and 'evil' in v.title, (v.offers, v.title))
+G = AT.replace('127.0.0.1', 'www.google.test')
+for name, u in (('no results', '/search?hl=en&q=line%C3%A4+os%26x&sa=1'), ('robot check', '/sorry/index?continue=http://www.google.test/search%3Fhl%3Den%26q%3Dline%25C3%25A4%2Bos%2526x%26sa%3D1&q=EgTx')):
+    v.say('go ' + AT + '/second'); v.wait(lambda: v.title == 'second', 10); v.say('go ' + G + u); there = v.wait(lambda: 'does not work' in v.title, 10); v.settle(); n = len(v.asks)
+    for y in range(230, 420, 30): tap(200, y); time.sleep(.1)
+    v.settle(); time.sleep(3); tap(300, 1120); v.wait(lambda: len(v.asks) > n, 5); ok('a search Google refuses goes on elsewhere: ' + name, there and v.asks[-1].startswith('https://search.brave.com/search?q=line%C3%A4+os%26x'), (v.title, v.asks[-1:]))
+v.say('go ' + G + '/search?q=plain'); ok('one it answers is shown', v.wait(lambda: v.title == 'results', 10), v.title)
 v.say('go ' + AT + '/js'); ok('a page with a script, all together', v.wait(lambda: v.title == 'from the script', 10), v.title)
 v.say('go ' + AT + '/form'); v.wait(lambda: v.title == 'form', 10); v.settle(); tap(300, 148); ok('a tapped field asks for the keyboard', v.wait(lambda: v.edits, 5) and v.edits[-1].endswith(' one'), v.edits)
 v.say(f'type {v.edits[-1].split()[0]} zwei' if v.edits else 'x'); ok('a form that posts', v.wait(lambda: v.title == 'sent', 10) and S.sent == ['q=zwei&h=2+3&b=go'] and '/take?x=1' in S.seen, (v.title, S.sent))

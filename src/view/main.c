@@ -23,6 +23,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -134,15 +135,19 @@ static char *rec(char *p, uint8_t type, uint8_t a, uint16_t b, const char *s) {
     memcpy(p, &r, sizeof r); memcpy(p + sizeof r, s, r.len);
     return p + sizeof r + r.len;
 }
-static void tell(const char *head, const char *text) {   /* our own page: what went wrong, or what this is */
-    char *m = malloc(strlen(head) + strlen(text) + 6 * sizeof(rbl_rec)), *p = m;
+static char way_on[URL_MAX_LEN];     /* where the button on a page of our own leads */
+static void tell_on(const char *head, const char *text, const char *button) {   /* our own page: what went wrong, or what this is */
+    char *m = malloc(strlen(head) + strlen(text) + strlen(button) + 9 * sizeof(rbl_rec)), *p = m;
     if (!m) return;
     p = rec(p, R_TITLE, 0, 0, head);
-    p = rec(p, R_BLOCK, B_PARA, 0, ""); p = rec(p, R_TEXT, 0, 0, text); p = rec(p, R_END, 0, 0, "");
+    p = rec(p, R_BLOCK, B_PARA, 0, ""); p = rec(p, R_TEXT, 0, 0, text);
+    if (*button) { p = rec(p, R_BLOCK, B_PARA, 0, ""); char *b = p; p = rec(p, R_BUTTON, 2, 0, button); memcpy(b + offsetof(rbl_rec, id), &(uint32_t){1}, 4); }
+    p = rec(p, R_END, 0, 0, "");
     newer = false;
     show(m, (size_t)(p - m));
     busy(false); say("ready", "");
 }
+static void tell(const char *head, const char *text) { tell_on(head, text, ""); }
 
 /* ---- going somewhere ---- */
 static bool posted, by_tap;           /* by_tap: the way there began with a tap in the page, not with an address */
@@ -170,15 +175,18 @@ static void remember(void) {
     if (nhist == 64) { free(hist[0].url); memmove(hist, hist + 1, 63 * sizeof *hist); nhist--; }
     hist[nhist].url = strdup(now); hist[nhist++].y = lv_obj_get_scroll_y(view);
 }
+static void search_for(char *u, size_t room, const char *words) {
+    size_t k = (size_t)snprintf(u, room, "%s", SEARCH);
+    for (const char *p = words; *p && k + 4 < room; p++)
+        k += (size_t)snprintf(u + k, 4, strchr("-._~", *p) || (*p > 0 && isalnum((unsigned char)*p)) ? "%c" : *p == ' ' ? "+" : "%%%02X", (unsigned char)*p);
+}
 static void go(const char *url) {   /* from the address line or a link */
     char u[URL_MAX_LEN];
     while (*url == ' ') url++;
     if (!*url || strlen(url) > URL_MAX_LEN - 16) return;
     size_t n = strcspn(url, "/?#");
     if (!strstr(url, "://") && (memchr(url, ' ', n) || (!memchr(url, '.', n) && !memchr(url, ':', n) && strncmp(url, "localhost", n)))) {   /* words, not an address */
-        int k = snprintf(u, sizeof u, "%s", SEARCH);
-        for (const char *p = url; *p && k < (int)sizeof u - 4; p++)
-            k += snprintf(u + k, 4, strchr("-._~", *p) || (*p > 0 && isalnum((unsigned char)*p)) ? "%c" : *p == ' ' ? "+" : "%%%02X", (unsigned char)*p);
+        search_for(u, sizeof u, url);
     } else snprintf(u, sizeof u, "%s%s", strstr(url, "://") ? "" : "https://", url);
     way = STEP; jumps = 0;
     load(u);
@@ -244,9 +252,36 @@ static void arrive(void) {
     if (way == STEP) remember();
     else if (way == BACK && nhist) { nhist--; going_back = true; back_y = hist[nhist].y; free(hist[nhist].url); }
     else if (*now && !strcmp(now, want)) { going_back = true; back_y = lv_obj_get_scroll_y(view); }   /* loaded again */
-    child_end(&pg); child_end(&net); pic_clear();
+    child_end(&pg); child_end(&net); pic_clear(); *way_on = 0;
     net = nav; nav = (child){.in = -1, .out = -1};
     npage++;
+}
+static size_t unescape(char *o, size_t room, const char *s, const char *stop) {   /* %41 and + of an address, up to one of stop */
+    size_t n = 0;
+    for (unsigned c; *s && !strchr(stop, *s) && n + 1 < room; s++)
+        if (*s == '%' && isxdigit((unsigned char)s[1]) && isxdigit((unsigned char)s[2]) && sscanf(s + 1, "%2x", &c) == 1) { o[n++] = (char)c; s += 2; }
+        else o[n++] = *s == '+' ? ' ' : *s;
+    o[n] = 0;
+    return n;
+}
+/* Google's search wants a test for robots this browser cannot show: a page without results, or one at /sorry/. The words are kept, for the other search */
+static bool google_refuses(const char *body) {
+    char from[URL_MAX_LEN], words[400] = "", text[900];
+    const char *host = host_of(now), *path = strchr(host, '/'), *q = now;
+    if (!path || strncmp(host, "www.google.", 11)) return false;
+    bool sorry = !strncmp(path, "/sorry/", 7);
+    if (!sorry && (strncmp(path, "/search?", 8) || !strstr(body, "/enablejs"))) return false;
+    if (sorry && (q = strstr(now, "continue="))) { unescape(from, sizeof from, q + 9, "&#"); q = from; }   /* the search it was asked for */
+    if (q) q = strchr(q, '?');
+    while (q && strncmp(q + 1, "q=", 2)) q = strchr(q + 1, '&');
+    if (q) unescape(words, sizeof words, q + 3, "&#");
+    size_t n = strlen(words);
+    while (n && !is_utf8(words, n)) words[--n] = 0;
+    for (char *c = words; *c; c++) if ((unsigned char)*c < 0x20) *c = ' ';
+    snprintf(text, sizeof text, "Google Search does not work in this browser: it asks for a robot check that only a full browser can show.%s%s", *words ? " You searched for: " : " Write your words into the address line: they are searched with Brave Search.", words);
+    if (*words) search_for(way_on, sizeof way_on, words);
+    tell_on("Google Search does not work here", text, *words ? "search with Brave Search" : "");
+    return true;
 }
 static void page_came(char *p, size_t len) {   /* the page itself; p ends with a 0 */
     char *f[5], *end = p + len, text[1200], *heads;
@@ -283,11 +318,7 @@ static void page_came(char *p, size_t len) {   /* the page itself; p ends with a
         else snprintf(text, sizeof text, "%s.", f[2]);
         tell("a file, not a page", text); return;
     }
-    const char *path = strchr(host_of(now), '/');
-    if (path && !strncmp(path, "/sorry/", 7) && strstr(now, "://www.google.")) {
-        tell("Google does not answer here", "Google lets only browsers it knows search, and asks this one for a test it cannot show. Write the words into the address line instead: they are looked up with Brave Search.");
-        return;
-    }
+    if (google_refuses(b)) return;
     size_t n = (size_t)(end - b);
     if (!n) { snprintf(text, sizeof text, "%s answered %s, without a page.", host_of(now), f[0]); tell("an empty page", text); return; }
     char *own = is_utf8(b, n) ? NULL : to_utf8(b, n, &n);
@@ -532,6 +563,7 @@ static void tap_page(lv_event_t *e) {
         int32_t dx = away(p.x, k->x, k->x + k->w), dy = away(p.y, k->y, k->y + k->h), d = dx > dy ? dx : dy;
         if (k->link && k->w && d < far) { far = d; link = k->link; }
     }
+    if (th && !link && !pg.pid && th->r->type == R_BUTTON && *way_on) { char u[URL_MAX_LEN]; snprintf(u, sizeof u, "%s", way_on); go(u); return; }   /* on a page of our own */
     if (th && !link) {
         if (th->r->type == R_FIELD) {
             const char *nl = memchr(th->s, '\n', th->r->len);
