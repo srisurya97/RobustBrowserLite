@@ -63,7 +63,7 @@ class View:
             try:
                 if os.path.basename(os.readlink(f'/proc/{d}/exe')).startswith('rbl-'):
                     k = next(int(l.split()[1]) for l in open(f'/proc/{d}/smaps_rollup') if l.startswith('Pss:')); n += k
-                    parts[os.path.basename(os.readlink(f'/proc/{d}/exe'))[4:]] = k // 1024
+                    parts[os.path.basename(os.readlink(f'/proc/{d}/exe'))[4:]] = parts.get(os.path.basename(os.readlink(f'/proc/{d}/exe'))[4:], 0) + k // 1024
             except (OSError, StopIteration): pass
         self.parts = parts; return n / 1024
 

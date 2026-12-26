@@ -27,8 +27,9 @@ P=$W/page; mkdir -p $P; cp $S/src/page/*.js $S/src/page/package*.json $P/
  npx esbuild start.js --bundle ${RBL_DEBUG:---minify} --format=iife --target=es2022 --alias:canvas=./canvas.js --log-level=error --outfile=page.js)
 $Q/b/qjsc -C ${STRIP--ss} -N qjsc_page -o $P/page_js.c $P/page.js
 gcc $CF -Os $WARN -I$Q -D_GNU_SOURCE -c $S/src/page/main.c -o $P/main.o
+gcc $CF -O2 $WARN -Wno-clobbered -D_GNU_SOURCE -c $S/src/page/picture.c -o $P/picture.o
 gcc $CF -Os -c $P/page_js.c -I$Q -o $P/page_js.o
-gcc $LD -o $OUT/rbl-page $P/main.o $P/page_js.o $Q/b/libqjs.a -lm -lpthread
+gcc $LD -o $OUT/rbl-page $P/main.o $P/page_js.o $P/picture.o $Q/b/libqjs.a -ljpeg -lpng -lwebpdecoder -lz -lm -lpthread
 
 # ---- the network part ----
 unpack curl; C=$D

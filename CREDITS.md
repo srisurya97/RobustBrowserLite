@@ -7,6 +7,9 @@
 | [curl](https://curl.se) | curl | the network |
 | [Mbed TLS](https://github.com/Mbed-TLS/mbedtls) | Apache-2.0 or GPL-2.0-or-later; used here under the GPL | secure connections |
 | [zlib](https://zlib.net) | zlib | packed pages |
+| [libjpeg-turbo](https://libjpeg-turbo.org) | IJG and BSD-3-Clause | JPEG pictures; this software is based in part on the work of the Independent JPEG Group |
+| [libpng](http://www.libpng.org) | libpng | PNG pictures |
+| [libwebp](https://chromium.googlesource.com/webm/libwebp) | BSD-3-Clause | WebP pictures |
 | [LVGL](https://lvgl.io) | MIT | drawing |
 | [musl](https://musl.libc.org) | MIT | the C library |
 | [Mozilla's certificates](https://curl.se/docs/caextract.html) | MPL-2.0 | whom to trust |

@@ -35,6 +35,18 @@ lv_obj_t *box(lv_obj_t *p, uint32_t bg, int radius, int x, int y, int w, int h);
 void tapped(lv_obj_t *o, lv_event_cb_t cb, void *arg);
 void page_height(int less);                       /* so much of the page's height is taken */
 
+/* pic.c; s, len: an R_IMAGE's text */
+#define PIC_ID 0x80000000u                        /* requests for pictures, beside the page's own */
+void pic_ground(uint32_t colour);
+void pic_clear(void);
+bool pic_size(const char *s, uint32_t len, int32_t column, int32_t *w, int32_t *h);
+const lv_image_dsc_t *pic_pixels(const char *s, uint32_t len);
+void pic_got(uint32_t id, const char *s, uint32_t len);
+void pic_far(const char *s, uint32_t len, int32_t far);
+void pic_fresh(void);
+void pic_poll(child *net);
+void pic_changed(void);                           /* main.c: sizes or pixels came */
+
 /* down.c */
 #define HASHES 64
 typedef struct { char hint[65], page[HASHES][65]; int npage; } sums;   /* SHA-256 beside the link, and all others of the page */

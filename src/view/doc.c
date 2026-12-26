@@ -3,6 +3,7 @@
 #include <string.h>
 #include "doc.h"
 #include "theme.h"
+#include "view.h"
 
 LV_FONT_DECLARE(rb_font_light_46) LV_FONT_DECLARE(rb_font_reg_32) LV_FONT_DECLARE(rb_font_reg_30) LV_FONT_DECLARE(rb_font_reg_26)
 LV_FONT_DECLARE(rb_font_mono_24)
@@ -41,7 +42,7 @@ bool doc_read(doc *d, char *mem, size_t len) {
 }
 void doc_free(doc *d) {
     for (uint32_t i = 0; i < d->nit; i++) free((void *)d->it[i].r);
-    free(d->it); free(d->runs); free(d->bars); free(d->things); free(d->cards); free(d->lines); free(d->open); free(d->mem);
+    free(d->it); free(d->runs); free(d->bars); free(d->things); free(d->pics); free(d->cards); free(d->lines); free(d->open); free(d->mem);
     memset(d, 0, sizeof *d);
 }
 static bool same(const item *a, const item *b) { return a->r->type == b->r->type && a->r->len == b->r->len && !memcmp(a->s, b->s, a->r->len); }
@@ -69,7 +70,7 @@ static uint32_t next(const char *s, uint32_t len, uint32_t *i) {
     return c;
 }
 /* ---- layout ---- */
-typedef struct { doc *d; int32_t x, y, left, right, lh; uint32_t first, thing1; int32_t tall; bool any; } pen;
+typedef struct { doc *d; int32_t x, y, left, right, lh; uint32_t first, thing1, pic1; int32_t tall; bool any; } pen;
 
 static void line_end(pen *p, int32_t lh) {   /* runs of one line stand on one base line */
     doc *d = p->d;
@@ -81,7 +82,8 @@ static void line_end(pen *p, int32_t lh) {   /* runs of one line stand on one ba
     }
     for (uint32_t i = p->first; i < d->nrun; i++) d->runs[i].y = p->y + in + base - (d->runs[i].font->line_height - d->runs[i].font->base_line);
     for (uint32_t i = p->thing1; i < d->nthing; i++) d->things[i].y = p->y + (lh - d->things[i].h) / 2;
-    p->thing1 = d->nthing; p->tall = 0;
+    for (uint32_t i = p->pic1; i < d->npic; i++) d->pics[i].y = p->y + (lh - d->pics[i].h) / 2;
+    p->thing1 = d->nthing; p->pic1 = d->npic; p->tall = 0;
     p->y += lh; p->x = p->left; p->first = d->nrun; p->any = false;
 }
 static void put(pen *p, const char *s, uint32_t len, int32_t w, const lv_font_t *f, uint8_t style, uint32_t link, bool head) {
@@ -121,7 +123,7 @@ void doc_layout(doc *d, int32_t width) {
     uint8_t kind = B_PARA, level = 0, last = 255;
     uint32_t link = 0;
     bool in = false, boxed = false;   /* a block with text is open; a card is */
-    d->nrun = d->nbar = d->nline = d->ncard = d->nthing = 0; d->width = width; marks = 0;
+    d->nrun = d->nbar = d->nline = d->ncard = d->nthing = d->npic = 0; d->width = width; marks = 0;
     for (uint32_t i = 0; i < d->nit; i++) {
         const rbl_rec *r = d->it[i].r;
         const char *s = d->it[i].s;
@@ -156,7 +158,7 @@ void doc_layout(doc *d, int32_t width) {
                 if (grow(&d->lines, &d->cline, d->nline, sizeof *d->lines)) d->lines[d->nline++] = p.y + 14;
                 p.y += 30;
             } else p.y += box || last == 255 ? 0 : kind == B_HEAD ? 34 : kind == B_ITEM && last == B_ITEM ? (r->id == UINT32_MAX ? 2 : 10) : 18;
-            p.x = p.left; p.first = d->nrun; p.thing1 = d->nthing; p.tall = 0; p.any = false;
+            p.x = p.left; p.first = d->nrun; p.thing1 = d->nthing; p.pic1 = d->npic; p.tall = 0; p.any = false;
             if (kind == B_ITEM && r->id != UINT32_MAX) {
                 const char *m = "•";
                 if (r->id && marks < 4096) { snprintf(mark[marks], sizeof mark[0], "%u.", (unsigned)r->id); m = mark[marks++]; }
@@ -181,6 +183,16 @@ void doc_layout(doc *d, int32_t width) {
             if (grow(&d->things, &d->cthing, d->nthing, sizeof *d->things)) d->things[d->nthing++] = (thing){p.x, p.y, w, h, r, s};
             p.x += w + (r->type == R_BUTTON ? 12 : 8); p.any = true;
             if (h + 12 > p.tall) p.tall = h + 12;
+        } else if (r->type == R_IMAGE && in) {
+            int32_t w, h;
+            const char *u = memchr(s, '\n', r->len), *alt = u ? memchr(u + 1, '\n', r->len - (size_t)(u + 1 - s)) : NULL;
+            if (!alt++) continue;
+            if (!pic_size(s, r->len, p.right - p.left, &w, &h)) { words(&p, alt, r->len - (uint32_t)(alt - s), F_SMALL, S_MUTED, link, false, false); continue; }
+            if (p.x + w > p.right && p.any) line_end(&p, p.lh);
+            if (grow(&d->pics, &d->cpic, d->npic, sizeof *d->pics)) d->pics[d->npic++] = (image){p.x, p.y, w, h, s, r->len, link};
+            if (!w) continue;
+            p.x += w + 12; p.any = true;
+            if (h + 16 > p.tall) p.tall = h + 16;
         } else if (r->type == R_LINK) link = i + 1;
         else if (r->type == R_LINK_END) link = 0;
         else if (r->type == R_TEXT && in) {

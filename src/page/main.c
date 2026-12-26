@@ -217,7 +217,9 @@ static void handle(msg *m) {
     }
     drop(m);
 }
+int pictures(void);     /* picture.c */
 int main(int argc, char **argv) {   /* argv[1]: MiB the page may use; the view knows how much is free */
+    if (argc > 1 && !strcmp(argv[1], "--pictures")) return pictures();
     unsigned long most = argc > 1 ? strtoul(argv[1], NULL, 10) : 0;
     if (most < 64 || most > 4096) most = 256;
     born = clock_ms(CLOCK_MONOTONIC);

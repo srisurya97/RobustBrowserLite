@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Tests of the three parts, alone and together, with a small server of their own. No outside network needed."""
-import ctypes, hashlib, http.server, importlib.util, os, shutil, socket, struct, subprocess, sys, tempfile, threading, time
+import ctypes, hashlib, http.server, random, zlib, importlib.util, os, shutil, socket, struct, subprocess, sys, tempfile, threading, time
 HERE = os.path.dirname(os.path.abspath(__file__)); OUT = os.path.join(HERE, '..', 'out')
 spec = importlib.util.spec_from_file_location('host', os.path.join(HERE, '..', 'tools', 'host.py')); host = importlib.util.module_from_spec(spec); spec.loader.exec_module(host)
-NAMES = ['END', 'TITLE', 'BLOCK', 'TEXT', 'LINK', 'LINK_END', 'ANCHOR', 'FOLD', 'FOLD_END', 'BUTTON', 'CHECK', 'FIELD']
+NAMES = ['END', 'TITLE', 'BLOCK', 'TEXT', 'LINK', 'LINK_END', 'ANCHOR', 'FOLD', 'FOLD_END', 'BUTTON', 'CHECK', 'FIELD', 'IMAGE']
 FETCH, GO, BUSY, URL, OPEN, REPLY, TAP, TYPE, GET, GOT = 32, 33, 34, 35, 40, 41, 42, 43, 50, 51
 bad = 0; began = time.time()
 
@@ -120,6 +120,9 @@ class S(http.server.BaseHTTPRequestHandler):
         elif self.path == '/wrong': b = f'<title>wrong</title><p><a href="/dl/b.zip">the file</a> sha256: {"0" * 64}<p>other {SHA}'.encode()
         elif self.path == '/dl/c.zip.sha256': t = 'text/plain'; b = f'{"1" * 64}  other.zip\n{SHA}  c.zip\n'.encode()
         elif self.path == '/dl/d.zip.sha256': b = f'<html>{"1" * 64}'.encode()
+        elif self.path.startswith('/pic/'): f = self.path[5:].split('?')[0]; t = 'image/' + f.split('.')[-1]; b = FILES.get(f, b''); c = 200 if b else 404; time.sleep(2)
+        elif self.path == '/pics': b = b'<title>pics</title><p>before<p><a href="/second"><img src="/pic/plain.jpg" width=300 height=150 alt="a flag"></a><p>between<p><img src="/pic/none.png" alt="words instead"><p>after<p id=end>'
+        elif self.path == '/late': b = b'<title>late</title>' + b'<p><img src="/pic/plain.png?1">' + b'<p>line</p>' * 30 + b'<p><a href="/second">to the second page</a></p>' + b'<p>line</p>' * 30
         elif self.path == '/clock': b = b'<title>clock</title><p>here<script>let n=0;setInterval(()=>fetch("/tick?"+ ++n),100)</script>'
         elif self.path.startswith('/tick'): S.ticks = self.path[6:]
         elif self.path == '/swap': b = b'<title>swap</title><p>here<script>setTimeout(()=>location.href="/dl/one.zip",100);setTimeout(()=>location.href="/dl/two.zip",900)</script>'
@@ -202,6 +205,33 @@ f, b = net(AT + '/loop', '--own-ports'); ok('sent round in circles: ends', f[4] 
 f, b = net(AT + '/file', '--own-ports'); ok('a file is only named', f[2] == 'application/zip' and f[3] == '10000000' and not b, (f, len(b)))
 f, b = net(AT + '/big', '--own-ports'); ok('a page over 8 MiB is cut', len(b) <= 8 << 20 and f[4] == 'larger than 8 MiB', (len(b), f))
 
+# ---- pictures: the decoder alone ----
+PIC, PIXELS = 44, 36
+class Pics(Part):
+    def __init__(self): super().__init__(OUT + '/rbl-page', '--pictures'); self.n = 0
+    def show(self, b, hint=0, column=656, tall=2560, ground='000000', t=15):
+        self.n += 1; n = self.n; self.say(PIC, n, f'{hint} {column} {tall} {ground}\n'.encode() + b); self.wait(lambda: any(x[3] == n for x in self.got), t); s = next((x[4] for x in self.got if x[3] == n), None); self.got.clear()
+        if not s: return s
+        w, h = struct.unpack('<HH', s[:4]); return w, h, s[4:]
+def at(r, x, y): v = struct.unpack_from('<H', r[2], (int(y * r[1]) * r[0] + int(x * r[0])) * 2)[0]; return v >> 11 << 3, (v >> 5 & 63) << 2, (v & 31) << 3
+def near(c, want): return all(abs(a - b) < 26 for a, b in zip(c, want))
+def flag(r): return near(at(r, .2, .3), (220, 30, 30)) and near(at(r, .8, .3), (30, 30, 220)) and near(at(r, .5, .95), (30, 200, 30))
+FILES = {f: open(f'{HERE}/pictures/{f}', 'rb').read() for f in os.listdir(HERE + '/pictures')}; d = Pics()
+for f in ('plain.jpg', 'progressive.jpg', 'plain.webp', 'plain.png', 'palette.png', 'large.jpg'): r = d.show(FILES[f]); ok('picture: ' + f, r and r[:2] == (656, 328) and flag(r), r and (r[:2], at(r, .2, .3), at(r, .8, .3), at(r, .5, .95)))
+r = d.show(FILES['plain.png'], hint=60); ok('smaller', r and r[:2] == (120, 60) and flag(r), r and r[:2]); r = d.show(FILES['plain.png'], hint=300, column=2000); ok('larger', r and r[:2] == (600, 300) and flag(r), r and r[:2])
+for f in ('logo.png', 'logo.webp'): r = d.show(FILES[f]); w = d.show(FILES[f], ground='ffffff'); ok('a black logo is seen on black and on white: ' + f, r and w and near(at(r, .5, .5), (0, 0, 0)) and at(r, .02, .02)[0] > 200 and at(w, .02, .02)[0] > 240, r and (at(r, .5, .5), at(r, .02, .02)))
+ok('what it cannot show it says', all(d.show(b) == b'' for b in (FILES['moving.webp'], b'', b'GIF89a' + bytes(50), b'<svg/>', FILES['plain.png'][:60], FILES['plain.webp'][:90])) and d.p.poll() is None)
+def png(w, h, rows=b'', kind=2, lace=0): p = lambda t, b: struct.pack('>I', len(b)) + t + b + struct.pack('>I', zlib.crc32(t + b)); return b'\x89PNG\r\n\x1a\n' + p(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, kind, 0, 0, lace)) + p(b'IDAT', zlib.compress(rows, 9)) + p(b'IEND', b'')
+t = time.time(); r = [d.show(png(20000, 20000, bytes(60001 * 200))), d.show(png(2**31 - 1, 2**31 - 1)), d.show(png(15000, 15000, bytes(3 << 20), lace=1)), d.show(png(60, 20000, bytes(181 * 20000)))]; ok('pictures of absurd sizes', d.p.poll() is None and time.time() - t < 30 and r[:3] == [b''] * 3, ([x and len(x) for x in r], time.time() - t))
+random.seed(1); died = 0; t = time.time()
+for i in range(1500):
+    b = bytearray(FILES[random.choice(['plain.jpg', 'progressive.jpg', 'plain.webp', 'logo.webp', 'plain.png', 'cmyk.jpg', 'moving.webp'])])
+    for _ in range(random.choice([1, 3, 20])): b[random.randrange(len(b))] = random.randrange(256)
+    if random.random() < .2: b = b[:random.randrange(len(b))]
+    if d.show(bytes(b)) is None or d.p.poll() is not None: died += 1; d.close(); d = Pics()
+ok('1500 damaged pictures', not died, died)
+st = dict(l.split(':\t') for l in open(f'/proc/{d.p.pid}/status').read().split('\n') if ':\t' in l); ok('its lock', st['Seccomp'] == '2' and st['NoNewPrivs'] == '1' and st['CapEff'].strip('0') == '' and '28101' in st['Uid'], st); r = d.show(FILES['plain.jpg']); d.close(); ok('and it still works after all that', r and flag(r))
+
 # ---- the lock: what a part taken over by a page can still do ----
 def escape(part, what): r = subprocess.run([OUT + '/escape', part, what], capture_output=True, timeout=20); return r.returncode, r.stdout
 SIGSYS = -31; ok('the lock lets a part live', escape('page', 'nothing') == escape('net', 'nothing') == (0, b'OUT\n'), escape('page', 'nothing'))
@@ -225,11 +255,12 @@ import os, random, struct, sys, time
 random.seed(int(open('%s/seed').read())); w = lambda b: os.write(1, b)
 os.read(0, 100)
 for _ in range(400):
-    t = random.choice([*range(12), 32, 33, 34, 35, 36, 77, 255]); s = random.choice([b'', b'x' * 30, bytes(random.randrange(256) for _ in range(40)), b'GET\\nhttp://[::1]:1/\\n\\n', '\u202e\U0001f600'.encode(), b'\\xf0\\x9f', b'a\\0b\\n\\n'])
+    if '--pictures' in sys.argv: t = 36; s = struct.pack('<HH', random.choice([0, 1, 5, 656, 65535]), random.choice([0, 1, 5, 65535])) + bytes(random.choice([0, 2, 50, 6560])); w(struct.pack('<BBHIII', t, 0, 0, random.choice([0, 0, 1, 9, 2**31]), len(s) if random.random() < .97 else 2**32 - 1, 0) + s); continue
+    t = random.choice([*range(13), 12, 12, 32, 33, 34, 35, 36, 77, 255]); s = random.choice([b'', b'x' * 30, bytes(random.randrange(256) for _ in range(40)), b'GET\\nhttp://[::1]:1/\\n\\n', '\u202e\U0001f600'.encode(), b'\\xf0\\x9f', b'a\\0b\\n\\n', b'9 9\\n%s/pic/plain.png\\nwords', b'2147483647 -1\\n%s/pic/logo.png\\n', b'0 0\\n%s/pic/large.jpg\\nx'])
     n = len(s) if random.random() < .97 else random.choice([0, 1, 2**31, 2**32 - 1, 9 << 20])
     w(struct.pack('<BBHIII', t, random.randrange(256), random.choice([0, 1, 6, 65535]), random.choice([0, 1, 5, 2**32 - 1]), n, 0) + s)
 w(bytes(16)); time.sleep(1)
-""" % fake)
+""" % (fake, AT, AT, AT))
 os.chmod(fake + '/rbl-page', 0o755); real, host.OUT = host.OUT, fake; dead = []
 for seed in range(40):
     open(fake + '/seed', 'w').write(str(seed))
@@ -240,6 +271,10 @@ for seed in range(40):
     if v.broken: dead.append((seed, 'broken letters'))
     if seed % 10 == 9: v.say('quit'); v.p.wait(5)
 host.OUT = real; shutil.rmtree(fake); ok('the view lives through 40 pages of rubbish', not dead, dead); S.seen.clear(); began = time.time()
+
+r, o = page('''<img src=a.png width=300 height=200 alt=one><img src=b.svg alt=two><img src="data:image/gif;base64,AAAA" data-src="c.jpg"><picture><source type=image/avif srcset=d.avif><source type=image/webp srcset="d1.webp 320w, d2.webp 800w, d3.webp 2000w"><img src=d.jpg></picture>
+<a href=/x title=label><img src=e.png></a><img src=f.png width=16 height=16 alt=icon><img src="javascript:x" alt=js><img src="file:///etc/passwd" alt=file>'''); P = [x[4].split('\n') for x in o if x[0] == 'IMAGE']
+ok('which pictures, and which of their sizes', P == [['300 200', 'https://site.example/dir/a.png', 'one'], ['0 0', 'https://site.example/dir/c.jpg', ''], ['0 0', 'https://site.example/dir/d2.webp', ''], ['0 0', 'https://site.example/dir/e.png', 'label']] and all(w in ''.join(x[4] for x in o if x[0] == 'TEXT') for w in ('two', 'icon', 'js', 'file')), P)
 
 # ---- all together ----
 v = host.View('--own-ports', AT + '/top'); ok('page on the screen', v.wait(lambda: v.pages == 1, 10) and v.title == 'top', v.title)
@@ -307,6 +342,16 @@ os.mkdir('/tmp/small'); subprocess.run(['mount', '-t', 'tmpfs', '-o', 'size=1m',
 offer('/dl/h.zip'); yes(); time.sleep(2); ok('no room: it stops and says nothing is saved', len(v.saved) == n and v.p.poll() is None and not os.path.exists('/tmp/small/h.zip'), os.listdir('/tmp/small'))
 v.say('downloads ' + DL); subprocess.run(['umount', '-l', '/tmp/small']); os.rmdir('/tmp/small')
 v.say('go ' + AT + '/top'); v.wait(lambda: v.title == 'top', 10); v.settle()
+# pictures in a page
+def rgb(x, y): b = open(v.f, 'rb').read(); i = (y * host.W + x) * 4; return b[i + 2], b[i + 1], b[i]
+v.say('go ' + AT + '/pics'); v.wait(lambda: v.title == 'pics', 10); time.sleep(.6); held = rgb(200, 300); time.sleep(2.5); v.settle()
+ok('a picture in its place, its room was kept', near(rgb(100, 330), (220, 30, 30)) and near(rgb(500, 330), (30, 30, 220)) and held[0] < 40, (held, rgb(100, 330), rgb(500, 330)))
+tap(200, 380); ok('a picture that is a link', v.wait(lambda: v.title == 'second', 10), v.title)
+v.say('go ' + AT + '/late'); v.wait(lambda: v.title == 'late', 10); time.sleep(.3)
+for i in range(12): v.say(f'touch 360 {1000 - i * 33} 1'); time.sleep(.02)
+v.say('touch 360 637 0'); time.sleep(.9); before = text_of(); n = S.seen.count('/pic/plain.png?1'); time.sleep(2.5); v.settle(); ok('what is read stays in its place when a picture above it comes', n == 1 and text_of() == before)
+for i in range(3): v.say('touch 360 400 1'); [(v.say(f'touch 360 {400 + k * 60} 1'), time.sleep(.02)) for k in range(12)]; v.say('touch 360 1100 0'); time.sleep(.6)
+ok('and the picture is there', near(rgb(100, 330), (220, 30, 30)), rgb(100, 330)); v.say('go ' + AT + '/top'); v.wait(lambda: v.title == 'top', 10); v.settle()
 kids = [d for d in os.listdir('/proc') if d.isdigit() and os.path.exists(f'/proc/{d}/exe') and os.path.basename(os.readlink(f'/proc/{d}/exe')) in ('rbl-page', 'rbl-net')]
 ok('no part is left behind but those of the open page', len(kids) <= 2, kids)
 new = []

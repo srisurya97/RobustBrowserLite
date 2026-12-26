@@ -80,6 +80,22 @@ static void relayout(void) {
     lv_obj_set_height(page, D.height > VIEW_H ? D.height : VIEW_H);
     lv_obj_invalidate(page);
 }
+static bool pics_changed; static uint32_t pics_when;
+static uint32_t ms(void);
+void pic_changed(void) { if (!pics_changed) pics_when = ms(); pics_changed = true; }
+/* pictures came: what is being read stays where it is, though things above it grew */
+static void relayout_still(void) {
+    int32_t top = lv_obj_get_scroll_y(view), was = 0;
+    const char *s = NULL;
+    for (uint32_t i = 0; top > 0 && i < D.nrun; i++) if (D.runs[i].y >= top && D.runs[i].font != F_HEAD && D.runs[i].s >= D.mem && D.runs[i].s < D.mem + D.len) { s = D.runs[i].s; was = D.runs[i].y; break; }
+    relayout();
+    for (uint32_t i = 0; s && i < D.nrun; i++) if (D.runs[i].s <= s && s < D.runs[i].s + D.runs[i].len) { if (D.runs[i].y != was) { lv_obj_update_layout(view); lv_obj_scroll_to_y(view, top + D.runs[i].y - was, LV_ANIM_OFF); } break; }
+}
+static void near_pictures(void) {
+    int32_t top = lv_obj_get_scroll_y(view);
+    pic_fresh();
+    for (uint32_t i = 0; i < D.npic; i++) { image *p = &D.pics[i]; pic_far(p->s, p->len, p->y > top + VIEW_H ? p->y - top - VIEW_H : p->y + p->h < top ? top - p->y - p->h : 0); }
+}
 static void to_y(int32_t y) { lv_obj_update_layout(view); lv_obj_scroll_to_y(view, y < 0 ? 0 : y, LV_ANIM_OFF); }
 static void anchor(const char *id) {
     int32_t y = doc_anchor(&D, id);
@@ -215,7 +231,7 @@ static void arrive(void) {
     if (way == STEP) remember();
     else if (way == BACK && nhist) { nhist--; going_back = true; back_y = hist[nhist].y; free(hist[nhist].url); }
     else if (*now && !strcmp(now, want)) { going_back = true; back_y = lv_obj_get_scroll_y(view); }   /* loaded again */
-    child_end(&pg); child_end(&net);
+    child_end(&pg); child_end(&net); pic_clear();
     net = nav; nav = (child){.in = -1, .out = -1};
     npage++;
 }
@@ -293,7 +309,8 @@ static void from_net(void) {
         char *s = net.got + at + sizeof r;
         at += sizeof r + r.len;
         if (r.type != M_GOT) continue;
-        if (r.id) tell_to(&pg, M_REPLY, 0, r.id, s, r.len);
+        if (r.id & PIC_ID) pic_got(r.id & ~PIC_ID, s, r.len);
+        else if (r.id) tell_to(&pg, M_REPLY, 0, r.id, s, r.len);
     }
     if (at) memmove(net.got, net.got + at, net.ngot -= at);
     if (net.cap > 4 << 20 && !net.ngot) { free(net.got); net.got = NULL; net.cap = 0; }
@@ -335,7 +352,7 @@ static void from_page(void) {
         if (c) { memcpy(c, s, r.len); c[r.len] = 0; }
         memmove(pg.got + seen, pg.got + seen + all, pg.ngot - seen - all); pg.ngot -= all;
         if (!c) continue;
-        if (r.type == M_FETCH && r.id && r.len <= RBL_MAX_GET) tell_to(&net, M_GET, 1, r.id, c, r.len);
+        if (r.type == M_FETCH && r.id && !(r.id & PIC_ID) && r.len <= RBL_MAX_GET) tell_to(&net, M_GET, 1, r.id, c, r.len);
         else if (r.type == M_GO) sent_on(c, r.len);
         else if (r.type == M_BUSY) { busy(r.a); if (!r.a) say("ready", ""); }
         else if (r.type == M_URL && r.len < URL_MAX_LEN && web(c) && same_site(now, c) && strcmp(now, c)) {
@@ -423,6 +440,20 @@ static void draw_page(lv_event_t *e) {
         if (ld.text_length && narrow(l, &clip, &c)) lv_draw_label(l, &ld, &(lv_area_t){a.x1 + 26, a.y1 + 28, a.x2 + 4000, a.y2});
         l->_clip_area = clip;
     }
+    lv_draw_image_dsc_t id;
+    lv_draw_image_dsc_init(&id);
+    for (uint32_t i = 0; i < D.npic; i++) {
+        const image *p = &D.pics[i];
+        lv_area_t a = {o.x1 + p->x, o.y1 + p->y, o.x1 + p->x + p->w - 1, o.y1 + p->y + p->h - 1};
+        if (!p->w || a.y2 < clip.y1 || a.y1 > clip.y2) continue;
+        const lv_image_dsc_t *px = pic_pixels(p->s, p->len);
+        if (!px) { rd.bg_color = lv_color_hex(TH.card); rd.radius = R_IN; rd.border_width = 0; lv_draw_rect(l, &rd, &a); continue; }   /* its room */
+        id.src = px; id.clip_radius = p->w > 120 && p->h > 80 ? R_IN : 0;
+        lv_area_t c = a;
+        a.x2 = a.x1 + (int32_t)px->header.w - 1; a.y2 = a.y1 + (int32_t)px->header.h - 1;
+        if (narrow(l, &clip, &c)) lv_draw_image(l, &id, &a);
+        l->_clip_area = clip;
+    }
     /* runs are in reading order, so their y never falls: the first one on the screen by halving */
     uint32_t lo = 0, hi = D.nrun;
     while (lo < hi) { uint32_t m = (lo + hi) / 2; if (o.y1 + D.runs[m].y + 80 < clip.y1) lo = m + 1; else hi = m; }
@@ -463,7 +494,13 @@ static void tap_page(lv_event_t *e) {
         int32_t dx = away(p.x, r->x, r->x + r->w), dy = away(p.y, r->y, r->y + r->font->line_height), d = dx > dy ? dx : dy;
         if (d < far) { far = d; best = r; }
     }
-    if (th && !best) {
+    uint32_t link = best ? best->link : 0;
+    for (uint32_t i = 0; i < D.npic; i++) {
+        const image *k = &D.pics[i];
+        int32_t dx = away(p.x, k->x, k->x + k->w), dy = away(p.y, k->y, k->y + k->h), d = dx > dy ? dx : dy;
+        if (k->link && k->w && d < far) { far = d; link = k->link; }
+    }
+    if (th && !link) {
         if (th->r->type == R_FIELD) {
             const char *nl = memchr(th->s, '\n', th->r->len);
             char v[4200];
@@ -472,10 +509,10 @@ static void tap_page(lv_event_t *e) {
         } else if (th->r->type == R_CHECK || th->r->a != 1) tell_to(&pg, M_TAP, 0, th->r->id, "", 0);
         return;
     }
-    const item *k = best ? doc_link(&D, best->link) : NULL;
+    const item *k = link ? doc_link(&D, link) : NULL;
     if (!k || k->r->len >= URL_MAX_LEN) return;
     char u[URL_MAX_LEN];
-    doc_hash(&D, best->link, near.hint);
+    doc_hash(&D, link, near.hint);
     snprintf(u, sizeof u, "%.*s", (int)k->r->len, k->s);
     bool there = web(u) || *u == '#';
     if ((k->r->b || !there) && pg.pid) {      /* its script may do something else with the tap; if it does not answer, the link counts */
@@ -636,7 +673,7 @@ int main(int argc, char **argv) {
     if (fd < 0 || ftruncate(fd, (off_t)bytes)) { fprintf(stderr, "--frame <file> that can be written\n"); return 2; }
     void *px = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (px == MAP_FAILED) return 3;
-    theme_set(white, accent); down_look(white, accent);
+    theme_set(white, accent); down_look(white, accent); pic_ground(TH.bg);
     lv_init();
     lv_tick_set_cb(ms);
     lv_display_t *d = lv_display_create(W, H);
@@ -660,6 +697,12 @@ int main(int argc, char **argv) {
         poll(f, 7, hidden ? 250 : wait > 30 ? 30 : (int)wait);
         push(&net); push(&pg); push(&nav);
         down_poll();
+        if (!hidden) {
+            if (pics_changed && ms() - pics_when > 120) { pics_changed = false; relayout_still(); }
+            static uint32_t looked;
+            if (D.npic && ms() - looked > 100) { looked = ms(); near_pictures(); }
+        }
+        pic_poll(&net);
         if (net.pid && f[1].revents) from_net();
         if (pg.pid && f[2].revents && f[2].fd == pg.out) from_page();
         if (nav.pid && f[5].revents && f[5].fd == nav.out) from_nav();
@@ -678,6 +721,6 @@ int main(int argc, char **argv) {
         if (have == sizeof buf - 1) have = 0;   /* a line longer than any word */
     }
 out:
-    down_end(); child_end(&nav); child_end(&net); child_end(&pg);
+    down_end(); child_end(&nav); child_end(&net); child_end(&pg); pic_clear();
     return 0;
 }

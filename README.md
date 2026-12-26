@@ -6,13 +6,15 @@ tables and links, in RobustBoot's own look.
 
 | | |
 |---|---|
-| Size | 2.3 MB packed: three programs and the list of certificates |
+| Size | 2.7 MB packed: three programs and the list of certificates |
 | Memory | 15 to 55 MB with a usual page open, 85 to 120 MB with GitHub's long lists of releases (measured on a computer) |
-| Storage | nothing is kept: no cache, no cookies, no history. What a page saves is gone when it closes |
+| Storage | only what you download. No cache, no cookies, no history; what a page saves is gone when it closes |
+| Downloads | go on after a lost connection or a restart; compared with the SHA-256 the site gives; run on while another screen is used |
 | Runs on | arm64 Linux, no libraries needed, no graphics driver needed |
 
 <img src="docs/img/page.png" width="300" alt="A Wikipedia article in RobustBrowserLite">
 <img src="docs/img/lineageos.png" width="300" alt="The LineageOS download page in RobustBrowserLite">
+<img src="docs/img/download.png" width="300" alt="The question before a download: name, size, site, room, checksum">
 
 ## State
 | Step | |
@@ -20,8 +22,8 @@ tables and links, in RobustBoot's own look.
 | 1. Pages with text, links, lists, tables, code; back, reload, folded menus | done |
 | 2. The pages' own JavaScript, buttons, tick boxes, choices, forms | done: the download pages of LineageOS, GitHub, SourceForge and crDroid show their files |
 | 3. The sandbox: the parts that meet a site are locked in by the kernel | done |
-| 4. Downloads with resume and checksum, pictures | next |
-| 5. On the phone, as RobustBoot's first add-on | |
+| 4. Downloads with resume and checksum, pictures, going on in the background | done |
+| 5. On the phone, as RobustBoot's first add-on | next |
 
 It runs on a computer so far, not in RobustBoot.
 
@@ -37,7 +39,7 @@ tests/run.sh          the tests
 Three programs, so that a site's code never meets the network, the files or the screen, and the kernel ends the one that tries: [docs/DESIGN.md](docs/DESIGN.md).
 
 ## What it will not do
-Signing in (it keeps no cookies), video, large web apps, sites that check for robots, the exact design of a page. Its letters are Latin ones: other scripts show as boxes.
+Signing in (it keeps no cookies), video, moving or drawn pictures (GIF, SVG: their words are shown instead), large web apps, sites that check for robots, the exact design of a page. Its letters are Latin ones: other scripts show as boxes.
 
 ## License
 [GNU General Public License, version 2](LICENSE), as RobustBoot. Parts made by others keep their own: [CREDITS.md](CREDITS.md).

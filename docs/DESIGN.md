@@ -11,7 +11,7 @@ They talk through pipes, in records (`src/format.h`); what a page wants from the
 `rbl-page` and a new `rbl-net`; both end when it closes, so their memory comes back at once and nothing of one site is left when the
 next one opens.
 
-**Nothing is written to storage.** There is no cache: "back" fetches a page again. Cookies are not accepted, and what a script puts
+**Nothing is written to storage but downloads.** There is no cache: "back" fetches a page again. Cookies are not accepted, and what a script puts
 into `localStorage` or `sessionStorage` is in the page's own memory. A test looks at the whole file system afterwards.
 
 ## A page's scripts
@@ -45,12 +45,41 @@ gets only records, checks each one, and is tested with rubbish.
 
 It needs root to begin with, seccomp, and mount and network namespaces.
 
+## Downloads
+A link that leads to a file opens a sheet over the page: name, size, site, free room. The page stays. A page cannot start a download by
+itself, cannot exchange the file while the sheet is open, and a tap in the sheet's first half second does not count.
+
+| Step | Who |
+|---|---|
+| gives the file a name in the downloads folder and opens it | `rbl-view`: one plain name, whatever the site calls it; never over another file |
+| fetches it | a `rbl-net --save` of its own. That one open file is all it can write |
+| reads it again for its SHA-256 | a `rbl-net --sum`, locked without a network, which saw nothing of the site |
+
+It is compared with the checksum beside the link; without one, with the others on that page; without those, with `<address>.sha256` or
+`<address>?sha256`. A checksum beside the link that does not fit is "wrong", whatever else the page says. It proves that the
+file is the one the site means, not that the site is honest.
+
+While it is not whole, the file is `<name>.part`, and `<name>.part.txt` holds its address, version (ETag), size and checksum. After a lost
+connection it tries again by itself, up to 8 times without progress; after a restart it is in the list, paused. If the site has another file
+by then, it starts from the beginning. Three at once, the others wait.
+
+## Pictures
+JPEG, PNG and WebP. The page's `rbl-net` fetches those near what is on the screen; `rbl-page --pictures`, a second locked program that
+never sees the page, turns them into pixels of the size there is room for. A picture that breaks or stalls it (12 s) shows its words, and the
+next one gets a new program. Pixels are only in memory, 40 MB at most: the farthest go first.
+
+## In the background
+`home` leaves the browser's screen, not the browser. The host says `hide`: pages and downloads go on, nothing is drawn, and
+`loads <n> <percent> <name>` tells the host how far they are, for a line on its own screens. `show` brings the page back as it is by then.
+Before the host unmounts or formats a storage or restarts, it says `release`: downloads pause, every file and folder is closed, `released` is
+the answer. The parts run with a lower priority than the host, and if memory runs out they end first.
+
 ## The document
 What `rbl-page` hands over (`src/format.h`): records of a 16 byte head and text. Blocks (paragraph, heading, list item, code, quote,
 table row, line) hold texts and links; folds hold what only moves around the site. `rbl-view` checks every length,
 skips what it does not know, and stops at 200,000 records or 8 MiB.
 
-What is left out on purpose: a site's colours, columns, sizes, pictures (until step 4) and everything marked hidden. If the page
+What is left out on purpose: a site's colours, columns, sizes, pictures in tables and everything marked hidden. If the page
 names its main part, what stands before and after it is folded into "menu" and "end of the page".
 
 ## Limits
@@ -58,6 +87,7 @@ names its main part, what stands before and after it is folded into "menu" and "
 |---|---|
 | a page | 8 MiB of HTML |
 | its program | 60 % of the free memory, between 256 MiB and 1 GiB; 20 s of processor time for one script |
+| a picture | 8 MiB, 20,000 points a side; smaller than 40 points: its words |
 | its timers | rest when nobody touched the page for a minute |
 | an address | 10 redirects, 15 s to connect, ends after 20 s without data |
 | back | 64 pages; each is fetched again |
@@ -71,4 +101,4 @@ RobustBoot's: `src/view/theme.h` and the fonts are copies of its `core/rb-ui/src
 ([DESIGN.md](https://github.com/srisurya97/RobustBoot/blob/main/docs/design/DESIGN.md)). Links use the accent.
 
 ## The build
-`versions.lock` and `src/page/package-lock.json` name every source with its checksum. Mbed TLS, zlib and musl come from Alpine 3.22.
+`versions.lock` and `src/page/package-lock.json` name every source with its checksum. Mbed TLS, zlib, libjpeg-turbo, libpng, libwebp and musl come from Alpine 3.22.

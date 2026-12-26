@@ -1,7 +1,7 @@
 // flatten.js: a page's elements -> the records of format.h. Text in reading order with its structure (headings, lists,
 // tables, links); a site's colours, columns and positions are left out on purpose. What is only there to move around the
 // site (what stands before and after the main part, nav, footer, side lists) goes into folds.
-const TITLE = 1, BLOCK = 2, TEXT = 3, LINK = 4, LINK_END = 5, ANCHOR = 6, FOLD = 7, FOLD_END = 8, BUTTON = 9, CHECK = 10, FIELD = 11;
+const TITLE = 1, BLOCK = 2, TEXT = 3, LINK = 4, LINK_END = 5, ANCHOR = 6, FOLD = 7, FOLD_END = 8, BUTTON = 9, CHECK = 10, FIELD = 11, IMAGE = 12;
 const PARA = 0, HEAD = 1, ITEM = 2, PRE = 3, QUOTE = 4, ROW = 5, LINE = 6;
 const BOLD = 1, CODE = 2, MUTED = 4;
 const set = s => new Set(s.split(' '));
@@ -61,6 +61,40 @@ export function flatten(P, emit) {
         if (lead && link && !linkOpen) { emit(TEXT, 0, 0, 0, touching && !link.prose ? '    ' : ' '); touching = false; text(s, style); }
         else text((lead ? ' ' : '') + s, style);
         space = tail;
+    }
+    // a picture: the address of the size nearest to our 656 points, of a kind the decoder knows
+    const NOT = /\.(svgz?|gif|avif|jxl|heic|ico|bmp|tiff?)$/i, KIND = /^image\/(jpe?g|pjpeg|png|webp)$/i;
+    function fromSet(s) {
+        let best = null, much = 0;
+        for (const m of s.matchAll(/\s*(\S*[^\s,])(?:\s+([\d.]+)([wx])[^,]*)?\s*(?:,|$)/g)) {
+            const n = m[2] ? +m[2] * (m[3] === 'x' ? 328 : 1) : 328;
+            if (!best || (much < 640 ? n > much : n >= 640 && n < much)) { best = m[1]; much = n; }
+        }
+        return best;
+    }
+    function usable(h) {
+        try { const u = new URL(h.trim(), href); return (u.protocol === 'https:' || u.protocol === 'http:') && !NOT.test(u.pathname) && u.href.length < 4000 ? u.href : null; } catch { return null; }
+    }
+    function choose(e) {
+        const at = k => e.getAttribute(k) || '', of = [];
+        if (e.parentNode?.localName === 'picture') for (const s of e.parentNode.children) if (s.localName === 'source' && (!s.hasAttribute('type') || KIND.test(s.getAttribute('type'))) && !/prefers-color-scheme:\s*light/.test(s.getAttribute('media') || '')) of.push(fromSet(s.getAttribute('srcset') || s.getAttribute('data-srcset') || ''));
+        const lazy = [at('data-srcset') && fromSet(at('data-srcset')), at('data-src'), at('data-lazy-src'), at('data-original')], own = [at('srcset') && fromSet(at('srcset')), at('src')];
+        of.push(...own.some(x => x && !x.startsWith('data:')) && !lazy.some(x => x) ? own : [...lazy, ...own]);
+        for (const x of of) { const u = x && usable(x); if (u) return u; }
+        return null;
+    }
+    const css = (e, k) => { const a = /^\s*(\d+)(px)?\s*$/.exec(e.getAttribute(k) || ''), b = new RegExp('(?:^|;)\\s*' + k + '\\s*:\\s*(\\d+)(?:\\.\\d+)?px').exec(e.getAttribute('style') || ''); return Math.min(9999, +(b || a || [0, 0])[1]); };
+    function picture(e, style) {      // false: not one that can be shown, its words are
+        const w = css(e, 'width'), h = css(e, 'height');
+        if ((w && w < 40) || (h && h < 24) || inRow) return false;
+        const u = choose(e);
+        if (!u) return false;
+        const alt = short(plain(e.getAttribute('alt') || link?.label || ''), 200);
+        if (fold !== null) { emit(FOLD, 0, 0, 0, fold); fold = null; }
+        if (!sent) { emit(BLOCK, block.kind, block.level, block.number, ''); sent = true; }
+        if (link && !linkOpen) { emit(LINK, link.plain ? 1 : 0, link.script ? 1 : 0, link.id, link.to); linkOpen = true; }
+        emit(IMAGE, 0, 0, 0, w + ' ' + h + '\n' + u + '\n' + alt); touching = false; space = true;
+        return true;
     }
     function resolve(h) {
         h = h.trim();
@@ -157,13 +191,14 @@ export function flatten(P, emit) {
         const id = e.getAttribute('id') || (tag === 'a' && e.getAttribute('name'));
         if (id && targets.has(id)) emit(ANCHOR, 0, 0, 0, id);
         if (tag === 'br') { if (block.kind === PRE) text('\n', CODE); else if (inRow) space = true; else open(block.kind === ITEM ? PARA : block.kind, block.level); return; }
-        if (tag === 'img') { const alt = plain(e.getAttribute('alt') || '').trim(); if (alt && alt.length < 200) { space = true; words(alt + ' ', style | MUTED); } return; }
+        if (tag === 'img') { if (picture(e, style)) return; const alt = plain(e.getAttribute('alt') || '').trim(); if (alt && alt.length < 200) { space = true; words(alt + ' ', style | MUTED); } return; }
         style |= INLINE[tag] || 0;
         if (tag === 'a') {
             const to = e.hasAttribute('href') ? resolve(e.getAttribute('href')) : null;
             const script = heard(e);
             const name = to !== null && !visible(e).trim() ? unseen(e, to) : '';
-            if (name) { closeLink(); link = {id: P.id(e), to, plain: false, script}; space = true; words(name, style); closeLink(); link = null; space = true; }
+            if (name && !inRow && [...e.querySelectorAll('img')].some(i => choose(i))) within(e, {id: P.id(e), to, plain: false, script, label: name}, style, depth);
+            else if (name) { closeLink(); link = {id: P.id(e), to, plain: false, script}; space = true; words(name, style); closeLink(); link = null; space = true; }
             else if (to !== null || listens(e) || e.hasAttribute('role')) within(e, {id: P.id(e), to: to ?? '', plain: false, script}, style, depth); else kids(e, style, depth);
             return;
         }
