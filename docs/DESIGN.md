@@ -94,7 +94,7 @@ names its main part, what stands before and after it is folded into "menu" and "
 
 ## The host
 `rbl-view` draws into a file in memory and speaks words on stdin and stdout; the list is at the top of `src/view/main.c`.
-`tools/host.py` is the host on a computer. In RobustBoot it is the add-on standard's socket (not built yet).
+`tools/host.py` is the host on a computer. RobustBoot is the host on the phone.
 
 ## Look
 RobustBoot's: `src/view/theme.h` and the fonts are copies of its `core/rb-ui/src`, and its rules hold here
@@ -103,10 +103,22 @@ RobustBoot's: `src/view/theme.h` and the fonts are copies of its `core/rb-ui/src
 ## The build
 `versions.lock` and `src/page/package-lock.json` name every source with its checksum. Mbed TLS, zlib, libjpeg-turbo, libpng, libwebp and musl come from Alpine 3.22.
 
+`build/addon.sh <RobustBoot's folder> [key folder]` packs `out/` as an add-on.
+
 ## Long pages
 A page is read by one core, step after step: that is how JavaScript works. A long one (over 250,000 letters) therefore shows its
 beginning first, 80,000 letters from where its main part starts, without scripts. All of it follows in the same place. On a Redmi 4X
 a long Wikipedia article shows its first words after 2 seconds instead of 11.
+
+## Searching
+Words in the address line go to Brave Search: it answers a browser that says what it is. Google, DuckDuckGo and others ask for a test
+that needs a full browser (frames, drawing surfaces, cookies). This one does not pretend to be another, so on Google's test page it says so
+and offers the address line.
+
+## The folder for downloads
+The browser sees one folder and is told what it is called ("SD card, Download"). "another folder" in the question before a download, or "change"
+in the list of downloads, asks the host (`where`); the user chooses there, outside of the browser. The tick "remember this folder" says
+whether later files go there too (`keep`).
 
 ## Inside RobustBoot
 `--framed`: RobustBoot draws the title, the border and the bar with back and home. `--paced`: two pictures in the file, so that one

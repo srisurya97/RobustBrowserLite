@@ -19,7 +19,7 @@ class View:
         os.makedirs('/tmp/downloads', exist_ok=True)
         self.p = subprocess.Popen([os.path.join(OUT, 'rbl-view'), '--frame', self.f, '--size', f'{W}x{H}', '--ca', os.path.join(OUT, 'cert.pem'), '--downloads', '/tmp/downloads', *args],
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE); self.broken = False
-        self.n = self.pages = self.readys = 0; self.asks = []; self.edits = []; self.title = ''; self.c = threading.Condition()
+        self.n = self.pages = self.readys = self.wheres = 0; self.asks = []; self.keeps = []; self.edits = []; self.title = ''; self.c = threading.Condition()
         threading.Thread(target=self.listen, daemon=True).start()
 
     def listen(self):
@@ -37,6 +37,8 @@ class View:
                 elif w == 'loads': self.loads.append(r)
                 elif w == 'released': self.released += 1
                 elif w == 'home': self.homes += 1
+                elif w == 'keep': self.keeps.append(r)
+                elif w == 'where': self.wheres += 1
                 elif w == 'saved': self.saved.append(r)
                 self.c.notify_all()
 

@@ -9,7 +9,8 @@ tables and links, in RobustBoot's own look.
 | Size | 2.7 MB packed: three programs and the list of certificates |
 | Memory | 15 to 55 MB with a usual page open, 85 to 120 MB with GitHub's long lists of releases (measured on a computer) |
 | Storage | only what you download. No cache, no cookies, no history; what a page saves is gone when it closes |
-| Downloads | go on after a lost connection or a restart; compared with the SHA-256 the site gives; run on while another screen is used |
+| Downloads | go on after a lost connection or a restart; compared with the SHA-256 the site gives; run on while another screen is used; into the folder you choose, for this file or for all |
+| Address line | at the bottom; words that are no address are searched with Brave Search |
 | Runs on | arm64 Linux, no libraries needed, no graphics driver needed |
 
 <img src="docs/img/page.png" width="300" alt="A Wikipedia article in RobustBrowserLite">
@@ -23,7 +24,7 @@ tables and links, in RobustBoot's own look.
 | 2. The pages' own JavaScript, buttons, tick boxes, choices, forms | done: the download pages of LineageOS, GitHub, SourceForge and crDroid show their files |
 | 3. The sandbox: the parts that meet a site are locked in by the kernel | done |
 | 4. Downloads with resume and checksum, pictures, going on in the background | done |
-| 5. On the phone, as RobustBoot's first add-on | runs in RobustBoot's own screen; the add-on zip is next |
+| 5. On the phone, as RobustBoot's first add-on | done: one signed zip for RobustBoot 0.7.1 or newer |
 
 It runs on a computer so far, not in RobustBoot.
 

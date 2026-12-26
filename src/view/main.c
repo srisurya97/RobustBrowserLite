@@ -1,9 +1,9 @@
 /* rbl-view: the browser's screen, and the part that starts the other two. It draws and reads touches; a site's code and
  * text reach it only as the records of format.h. docs/DESIGN.md has the whole picture.
  *
- *   rbl-view --frame <file> [--size 720x1280] [--white] [--accent a6b85c] [--ca file] [--own-ports] [--downloads folder] [--paced] [--framed] [address]
+ *   rbl-view --frame <file> [--size 720x1280] [--white] [--accent a6b85c] [--ca file] [--own-ports] [--downloads folder] [--place its name] [--paced] [--framed] [address]
  * The picture is in <file>, 4 bytes a pixel (blue, green, red, nothing). Words on stdin and stdout, a line each:
- *   in:  touch <x> <y> <0|1>   go <address>   type <field> <words>   back   reload   downloads <folder>   quit
+ *   in:  touch <x> <y> <0|1>   go <address>   type <field> <words>   back   reload   downloads <folder>   place <its name>   quit
  *        hide                  another screen of the host is shown: pages and downloads go on, nothing is drawn
  *        show                  the browser's screen is back
  *        release               all files and folders are let go (before a storage is unmounted, formatted, or a restart): answered with released
@@ -14,9 +14,12 @@
  *        ready                 it is loaded, its scripts have run
  *        offer <name>          a link led to a file: the sheet asks whether to save it
  *        saved <right|wrong|unknown> <path>   a download is finished, and what its checksum says
+ *        where <0|1>             which folder for downloads (1: asked for one file, "keep" follows)? The host lets the user choose one and says place, downloads
+ *        keep <0|1>              the folder just chosen: for the next ones too, or only for this file
  *        loads <n> <percent> <name>   n downloads are on their way, one of them so far (-1: not known); "loads 0": none is
  *        home                  the browser's screen is left: the host shows its own and answers with hide */
 #include <errno.h>
+#include <ctype.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
@@ -33,10 +36,11 @@
 
 LV_FONT_DECLARE(rb_font_reg_30) LV_FONT_DECLARE(rb_font_reg_26) LV_FONT_DECLARE(rb_font_reg_22) LV_FONT_DECLARE(rb_font_light_46)
 LV_FONT_DECLARE(rb_font_reg_32)
-#define VIEW_Y (TOP + ADDR + 14)
-#define VIEW_H (H - VIEW_Y - NAV - taken)
+#define VIEW_Y TOP
+#define VIEW_H (H - VIEW_Y - BELOW - 10 - taken)
 
 int W = 720, H = 1280, PAD = 32, TOP = 88, NAV = 116;
+#define SEARCH "https://search.brave.com/search?q="       /* words in the address line; it answers this browser without a test for robots */
 static bool framed;               /* the host draws the title, the border and the bar with back and home around it */
 char ca[512];                    /* whom to trust: beside the programs, or --ca */
 bool own_ports;
@@ -170,7 +174,12 @@ static void go(const char *url) {   /* from the address line or a link */
     char u[URL_MAX_LEN];
     while (*url == ' ') url++;
     if (!*url || strlen(url) > URL_MAX_LEN - 16) return;
-    snprintf(u, sizeof u, "%s%s", strstr(url, "://") ? "" : "https://", url);
+    size_t n = strcspn(url, "/?#");
+    if (!strstr(url, "://") && (memchr(url, ' ', n) || (!memchr(url, '.', n) && !memchr(url, ':', n) && strncmp(url, "localhost", n)))) {   /* words, not an address */
+        int k = snprintf(u, sizeof u, "%s", SEARCH);
+        for (const char *p = url; *p && k < (int)sizeof u - 4; p++)
+            k += snprintf(u + k, 4, strchr("-._~", *p) || (*p > 0 && isalnum((unsigned char)*p)) ? "%c" : *p == ' ' ? "+" : "%%%02X", (unsigned char)*p);
+    } else snprintf(u, sizeof u, "%s%s", strstr(url, "://") ? "" : "https://", url);
     way = STEP; jumps = 0;
     load(u);
 }
@@ -273,6 +282,11 @@ static void page_came(char *p, size_t len) {   /* the page itself; p ends with a
         if (size >= 0) snprintf(text, sizeof text, "%s, %lld.%lld MB.", f[2], size / 1000000, size / 100000 % 10);
         else snprintf(text, sizeof text, "%s.", f[2]);
         tell("a file, not a page", text); return;
+    }
+    const char *path = strchr(host_of(now), '/');
+    if (path && !strncmp(path, "/sorry/", 7) && strstr(now, "://www.google.")) {
+        tell("Google does not answer here", "Google lets only browsers it knows search, and asks this one for a test it cannot show. Write the words into the address line instead: they are looked up with Brave Search.");
+        return;
     }
     size_t n = (size_t)(end - b);
     if (!n) { snprintf(text, sizeof text, "%s answered %s, without a page.", host_of(now), f[0]); tell("an empty page", text); return; }
@@ -545,6 +559,7 @@ static void tap_page(lv_event_t *e) {
 /* ---- the screen, as RobustBoot's own (core/rb-ui/src/screens/02-widgets.c): title, card, page, back and home ---- */
 static void on_back(lv_event_t *e) { (void)e; if (down_back()) return; if (nhist) back(); else say("home", ""); }
 static void on_home(lv_event_t *e) { (void)e; say("home", ""); }
+static void on_downloads(lv_event_t *e) { (void)e; down_list(); }
 static void on_reload(lv_event_t *e) { (void)e; reload(); }
 static void on_address(lv_event_t *e) { (void)e; say("ask", now); }
 lv_obj_t *text(lv_obj_t *p, const char *s, const lv_font_t *f, uint32_t c) {
@@ -589,12 +604,13 @@ static void screen(void) {
     title_fit();
     lv_obj_set_hidden(title_l, framed);
 
-    b = box(s, TH.card, R_TILE, PAD, TOP, W - 2 * PAD, ADDR);
+    const int side = framed ? 6 : PAD;
+    b = box(s, TH.card, R_TILE, side, H - BELOW, W - 2 * side, ADDR);
     lv_obj_set_style_border_width(b, 2, 0);
     lv_obj_set_style_border_color(b, lv_color_hex(TH.edge), 0);
     tapped(b, on_address, NULL);
     url_l = text(b, "enter an address", F_ROW, TH.muted);
-    lv_obj_set_size(url_l, W - 2 * PAD - 28 - 100, F_ROW->line_height);
+    lv_obj_set_size(url_l, W - 2 * side - 28 - 100 - 84, F_ROW->line_height);
     lv_label_set_long_mode(url_l, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_align(url_l, LV_ALIGN_LEFT_MID, 26, 0);
     again = box(b, TH.card, 0, 0, 0, 88, ADDR - 8);
@@ -602,6 +618,11 @@ static void screen(void) {
     lv_obj_set_style_radius(again, R_TILE - 4, 0);
     lv_obj_center(text(again, LV_SYMBOL_REFRESH, F_BIG, TH.text));
     tapped(again, on_reload, NULL);
+    lv_obj_t *all = box(b, TH.card, 0, 0, 0, 88, ADDR - 8);
+    lv_obj_align(all, LV_ALIGN_RIGHT_MID, -4 - 84, 0);
+    lv_obj_set_style_radius(all, R_TILE - 4, 0);
+    lv_obj_center(text(all, LV_SYMBOL_DOWNLOAD, F_BIG, TH.text));
+    tapped(all, on_downloads, NULL);
     spin = lv_spinner_create(b);
     lv_obj_set_size(spin, 40, 40);
     lv_obj_align(spin, LV_ALIGN_RIGHT_MID, -28, 0);
@@ -663,6 +684,7 @@ static bool word(char *l, lv_indev_t *in) {
         if (doc_field(&D, (uint32_t)id)) { finger_moved = true; jumps = 0; tell_to(&pg, M_TYPE, 0, (uint32_t)id, w, strlen(w)); }
     }
     else if (!strncmp(l, "downloads ", 10)) down_folder(l + 10);
+    else if (!strncmp(l, "place ", 6)) down_place(l + 6);
     else if (!strcmp(l, "back")) { if (!down_back()) { if (framed && !nhist) say("home", ""); else back(); } }
     else if (!strcmp(l, "hide")) { hidden = true; finger.down = false; lv_indev_read(in); down_hide(true); }
     else if (!strcmp(l, "show")) { hidden = false; down_hide(false); lv_obj_invalidate(lv_screen_active()); }
@@ -683,10 +705,11 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--accent") && more) accent = (uint32_t)strtoul(argv[++i], NULL, 16) & 0xffffff;
         else if (!strcmp(argv[i], "--ca") && more) snprintf(ca, sizeof ca, "%s", argv[++i]);
         else if (!strcmp(argv[i], "--downloads") && more) down_folder(argv[++i]);
+        else if (!strcmp(argv[i], "--place") && more) down_place(argv[++i]);
         else if (!strcmp(argv[i], "--white")) white = true;
         else if (!strcmp(argv[i], "--own-ports")) own_ports = true;
         else if (!strcmp(argv[i], "--paced")) paced = true;
-        else if (!strcmp(argv[i], "--framed")) { framed = true; PAD = 12; TOP = 6; NAV = 0; }
+        else if (!strcmp(argv[i], "--framed")) { framed = true; PAD = 14; TOP = 8; NAV = 0; }
         else if (*argv[i] != '-') first = argv[i];
         else { fprintf(stderr, "unknown: %s\n", argv[i]); return 2; }
     }

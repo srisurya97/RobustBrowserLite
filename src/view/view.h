@@ -11,7 +11,8 @@
 #define URL_MAX_LEN 4096
 extern int PAD, TOP, NAV;       /* the edges, the row at the top, the bar at the bottom: as RobustBoot's screens, or none of them inside a frame (--framed) */
 #define HEAD_H 88               /* a heading's row */
-#define ADDR 88
+#define ADDR 88                 /* the address line, at the bottom, in the thumb's reach */
+#define BELOW (NAV + ADDR + (NAV ? 0 : 6))      /* what stands under the page */
 
 /* child.c: records in, records out */
 typedef struct { pid_t pid; int in, out; char *q; size_t nq, sent, cq; char *got; size_t ngot, cap; } child;
@@ -51,11 +52,13 @@ void pic_changed(void);                           /* main.c: sizes or pixels cam
 typedef struct { char hint[65], page[HASHES][65]; int npage; } sums;   /* SHA-256 beside the link, and all others of the page */
 void down_offer(const char *url, const char *disposition, long long size, const sums *s);
 void down_folder(const char *path);
+void down_place(const char *words);               /* what the host calls that folder */
 bool down_back(void);                             /* closes what is open; false: nothing was */
 void down_poll(void);
 void down_release(void);
 void down_hide(bool hidden);
 void down_end(void);
 bool down_works(void);
+void down_list(void);                             /* the screen with all of them */
 void down_look(bool white, uint32_t accent);      /* theme.h keeps its colours per file */
 #endif

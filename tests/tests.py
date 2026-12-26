@@ -286,11 +286,11 @@ v = host.View('--own-ports', '--paced', '--framed', AT + '/top'); v.wait(lambda:
 ok('two pictures, one after the other', n and os.path.getsize(v.f) == 720 * 1280 * 8, (n, os.path.getsize(v.f))); v.say('back'); v.wait(lambda: v.title == 'top', 10); ok('back on the first page leads home', not v.homes and (v.say('back') or v.wait(lambda: v.homes, 5)), v.homes); v.p.kill(); v.p.wait()
 v = host.View('--own-ports', AT + '/top'); ok('page on the screen', v.wait(lambda: v.pages == 1, 10) and v.title == 'top', v.title)
 def text_of():   # the page's own part of the picture, without the scroll bar at its right
-    b = open(v.f, 'rb').read(); return b''.join(b[y * host.W * 4:y * host.W * 4 + 680 * 4] for y in range(200, 1160))
+    b = open(v.f, 'rb').read(); return b''.join(b[y * host.W * 4:y * host.W * 4 + 680 * 4] for y in range(100, 960))
 def tap(x, y): v.say(f'touch {x} {y} 1'); time.sleep(.08); v.say(f'touch {x} {y} 0')
-v.settle(); tap(200, 240); ok('a tapped link opens', v.wait(lambda: v.title == 'second', 10), v.title)
+v.settle(); tap(200, 138); ok('a tapped link opens', v.wait(lambda: v.title == 'second', 10), v.title)
 v.settle(); tap(190, 1222); ok('back', v.wait(lambda: v.title == 'top', 10), v.title)
-v.settle(); tap(300, 132); ok('the address line asks for the keyboard', v.wait(lambda: v.asks, 5) and v.asks[0] == AT + '/top', v.asks)
+v.settle(); tap(300, 1120); ok('the address line asks for the keyboard', v.wait(lambda: v.asks, 5) and v.asks[0] == AT + '/top', v.asks)
 v.say('go ' + AT + '/'); v.wait(lambda: v.title == 'first', 10); v.settle(); before = text_of()
 for i in range(12): v.say(f'touch 360 {1000 - i * 33} 1'); time.sleep(.02)
 v.say('touch 360 637 0'); v.settle(); there = text_of(); ok('scrolls', there != before)
@@ -300,7 +300,7 @@ v.say('go ' + AT + '/latin'); ok('older encodings', v.wait(lambda: v.title == 'c
 n = len(v.asks); v.say('go ' + AT + '/evil-title'); v.wait(lambda: 'evil' in v.title, 10); ok('a title cannot speak for the browser', len(v.asks) == n and v.title.startswith('x'), (v.asks, v.title))
 v.say('go ' + AT + '/file'); ok('a file is offered, the page stays', v.wait(lambda: v.offers == ['file'], 10) and 'evil' in v.title, (v.offers, v.title))
 v.say('go ' + AT + '/js'); ok('a page with a script, all together', v.wait(lambda: v.title == 'from the script', 10), v.title)
-v.say('go ' + AT + '/form'); v.wait(lambda: v.title == 'form', 10); v.settle(); tap(300, 250); ok('a tapped field asks for the keyboard', v.wait(lambda: v.edits, 5) and v.edits[-1].endswith(' one'), v.edits)
+v.say('go ' + AT + '/form'); v.wait(lambda: v.title == 'form', 10); v.settle(); tap(300, 148); ok('a tapped field asks for the keyboard', v.wait(lambda: v.edits, 5) and v.edits[-1].endswith(' one'), v.edits)
 v.say(f'type {v.edits[-1].split()[0]} zwei' if v.edits else 'x'); ok('a form that posts', v.wait(lambda: v.title == 'sent', 10) and S.sent == ['q=zwei&h=2+3&b=go'] and '/take?x=1' in S.seen, (v.title, S.sent))
 v.say('go ' + AT + '/second'); v.wait(lambda: v.title == 'second', 10); ok('no cookies', not S.cookies, S.cookies)
 for bad_one in ('/busy', '/eater'):
@@ -314,7 +314,7 @@ def here(): return sorted(os.listdir(DL))
 def whole(n): return os.path.exists(f'{DL}/{n}') and open(f'{DL}/{n}', 'rb').read() == DATA
 def offer(path, title=None):
     n = len(v.offers); v.say('go ' + AT + path)
-    if title: v.wait(lambda: v.title == title, 10); v.settle(); tap(100, 210)
+    if title: v.wait(lambda: v.title == title, 10); v.settle(); tap(100, 108)
     return v.wait(lambda: len(v.offers) > n, 10)
 def yes(): time.sleep(.7); tap(510, 1176)
 def get(path, title=None, cut=0): n = len(v.saved); offer(path, title); S.cut = cut; yes(); v.wait(lambda: len(v.saved) > n, 30); return v.saved[-1] if len(v.saved) > n else None
@@ -331,10 +331,10 @@ S.ranges.clear(); got = get('/dl/f.zip', cut=2 << 20); ok('a broken connection g
 S.ranges.clear(); got = get('/dl/norange.zip', cut=2 << 20); ok('a server that cannot go on: from the start', whole('norange.zip') and f'bytes={2 << 20}-' in S.ranges, (got, S.ranges))
 offer('/dl/changed.zip'); S.cut = 2 << 20; yes(); time.sleep(.5); S.tag = '"two"'; ok('another file by now: from the start', v.wait(lambda: v.saved[-1].endswith('changed.zip'), 20) and whole('changed.zip'), v.saved[-1])
 offer('/dl/badrange.zip'); S.cut = 2 << 20; yes(); time.sleep(.5); time.sleep(6); ok('an answer from another place is not taken', not os.path.exists(DL + '/badrange.zip'), here())
-v.say('back'); tap(300, 1124); time.sleep(.5)
+v.say('back'); tap(300, 1026); time.sleep(.5)
 S.slow = .02; offer('/dl/g.zip'); yes(); time.sleep(1); v.say('quit'); v.p.wait(5); part = os.path.getsize(DL + '/g.zip.part'); S.slow = 0; S.ranges.clear()
 ok('its beginning stays when the browser ends', 0 < part < len(DATA) and 'g.zip.part.txt' in here(), here())
-v = host.View('--own-ports', AT + '/top'); v.wait(lambda: v.title == 'top', 10); v.settle(); n = len(v.saved); tap(300, 1124); time.sleep(.5); tap(200, 314); v.wait(lambda: len(v.saved) > n, 20); got = v.saved[-1] if v.saved else None; ok('and goes on after a restart', got == f'unknown {DL}/g.zip' and whole('g.zip') and f'bytes={part}-' in S.ranges and not [n for n in here() if n.startswith('g.zip.')], (got, part, S.ranges, here()))
+v = host.View('--own-ports', AT + '/top'); v.wait(lambda: v.title == 'top', 10); v.settle(); n = len(v.saved); tap(300, 1026); time.sleep(.5); tap(200, 458); v.wait(lambda: len(v.saved) > n, 20); got = v.saved[-1] if v.saved else None; ok('and goes on after a restart', got == f'unknown {DL}/g.zip' and whole('g.zip') and f'bytes={part}-' in S.ranges and not [n for n in here() if n.startswith('g.zip.')], (got, part, S.ranges, here()))
 v.say('back'); time.sleep(.3)
 # RobustBoot shows another screen: everything goes on, nothing is drawn
 S.slow = .02; n = len(v.saved); offer('/dl/bg.zip'); yes(); time.sleep(.5); v.say('go ' + AT + '/clock'); v.wait(lambda: v.title == 'clock', 10); v.say('hide'); time.sleep(.6); frames = v.n; v.loads.clear()
@@ -343,7 +343,10 @@ ok('hidden: nothing is drawn', v.n == frames, (frames, v.n)); time.sleep(1); v.s
 os.mkdir('/tmp/stick'); subprocess.run(['mount', '-t', 'tmpfs', '-o', 'size=20m', 'tmpfs', '/tmp/stick'], check=True); v.say('downloads /tmp/stick'); S.slow = .02; offer('/dl/s.zip'); yes(); time.sleep(.6)
 v.say('hide'); v.say('release'); ok('release: the storage can be unmounted', v.wait(lambda: v.released == 1, 5) and subprocess.run(['umount', '/tmp/stick']).returncode == 0); S.slow = 0; os.rmdir('/tmp/stick'); v.say('show')
 v.say('quit'); v.p.wait(5); left = [os.unlink(f'{DL}/{x}') for x in here() if '.part' in x]; open(DL + '/z.zip.part', 'wb').write(DATA); open(DL + '/z.zip.part.txt', 'w').write(f'{AT}/dl/z.zip\n{S.tag}\n{len(DATA)}\n{SHA}\n')
-v = host.View('--own-ports', AT + '/top'); v.wait(lambda: v.title == 'top', 10); v.settle(); tap(300, 1124); time.sleep(.5); tap(200, 314); ok('stopped right after the last byte: only the check is left', v.wait(lambda: v.saved, 10) and v.saved[0] == f'right {DL}/z.zip', (v.saved, here(), S.ranges[-3:])); v.say('back'); time.sleep(.3)
+v = host.View('--own-ports', AT + '/top'); v.wait(lambda: v.title == 'top', 10); v.settle(); tap(300, 1026); time.sleep(.5); tap(200, 458); ok('stopped right after the last byte: only the check is left', v.wait(lambda: v.saved, 10) and v.saved[0] == f'right {DL}/z.zip', (v.saved, here(), S.ranges[-3:])); v.say('back'); time.sleep(.3)
+v.say('go ' + AT + '/top'); v.wait(lambda: v.title == 'top', 10); v.settle(); os.makedirs('/tmp/other', exist_ok=True); v.say('place SD card, Download'); offer('/dl/else.zip'); time.sleep(.7); tap(300, 1005); ok('another folder: the host is asked', v.wait(lambda: v.wheres == 1, 5), v.wheres)
+n = len(v.offers); v.say('hide'); v.say('place SD card, other'); v.say('downloads /tmp/other'); time.sleep(.3); v.say('show'); ok('and the question comes back', v.wait(lambda: v.offers[n:] == ['else.zip'], 5), v.offers[n:]); yes(); ok('the file is in the folder chosen', v.wait(lambda: v.saved[-1].endswith('/tmp/other/else.zip'), 20) and v.keeps == ['1'] and not os.path.exists(DL + '/else.zip'), v.saved[-1:])
+v.say('place SD card, Download'); v.say('downloads ' + DL); shutil.rmtree('/tmp/other')
 n = len(v.offers); v.say('go ' + AT + '/swap'); time.sleep(2.5); ok('a page cannot swap the file in question', v.offers[n:] == ['one.zip'], v.offers[n:]); v.say('back')
 os.mkdir('/tmp/small'); subprocess.run(['mount', '-t', 'tmpfs', '-o', 'size=1m', 'tmpfs', '/tmp/small'], check=True); v.say('downloads /tmp/small'); n = len(v.saved)
 offer('/dl/h.zip'); yes(); time.sleep(2); ok('no room: it stops and says nothing is saved', len(v.saved) == n and v.p.poll() is None and not os.path.exists('/tmp/small/h.zip'), os.listdir('/tmp/small'))
@@ -351,14 +354,14 @@ v.say('downloads ' + DL); subprocess.run(['umount', '-l', '/tmp/small']); os.rmd
 v.say('go ' + AT + '/top'); v.wait(lambda: v.title == 'top', 10); v.settle()
 # pictures in a page
 def rgb(x, y): b = open(v.f, 'rb').read(); i = (y * host.W + x) * 4; return b[i + 2], b[i + 1], b[i]
-v.say('go ' + AT + '/pics'); v.wait(lambda: v.title == 'pics', 10); time.sleep(.6); held = rgb(200, 300); time.sleep(2.5); v.settle()
-ok('a picture in its place, its room was kept', near(rgb(100, 330), (220, 30, 30)) and near(rgb(500, 330), (30, 30, 220)) and held[0] < 40, (held, rgb(100, 330), rgb(500, 330)))
-tap(200, 380); ok('a picture that is a link', v.wait(lambda: v.title == 'second', 10), v.title)
+v.say('go ' + AT + '/pics'); v.wait(lambda: v.title == 'pics', 10); time.sleep(.6); held = rgb(200, 198); time.sleep(2.5); v.settle()
+ok('a picture in its place, its room was kept', near(rgb(100, 228), (220, 30, 30)) and near(rgb(500, 228), (30, 30, 220)) and held[0] < 40, (held, rgb(100, 228), rgb(500, 228)))
+tap(200, 278); ok('a picture that is a link', v.wait(lambda: v.title == 'second', 10), v.title)
 v.say('go ' + AT + '/late'); v.wait(lambda: v.title == 'late', 10); time.sleep(.3)
-for i in range(12): v.say(f'touch 360 {1000 - i * 33} 1'); time.sleep(.02)
-v.say('touch 360 637 0'); time.sleep(.9); before = text_of(); n = S.seen.count('/pic/plain.png?1'); time.sleep(2.5); v.settle(); ok('what is read stays in its place when a picture above it comes', n == 1 and text_of() == before)
+for i in range(12): v.say(f'touch 360 {900 - i * 33} 1'); time.sleep(.02)
+v.say('touch 360 537 0'); time.sleep(.9); before = text_of(); n = S.seen.count('/pic/plain.png?1'); time.sleep(2.5); v.settle(); ok('what is read stays in its place when a picture above it comes', n == 1 and text_of() == before)
 for i in range(3): v.say('touch 360 400 1'); [(v.say(f'touch 360 {400 + k * 60} 1'), time.sleep(.02)) for k in range(12)]; v.say('touch 360 1100 0'); time.sleep(.6)
-ok('and the picture is there', near(rgb(100, 330), (220, 30, 30)), rgb(100, 330)); v.say('go ' + AT + '/top'); v.wait(lambda: v.title == 'top', 10); v.settle()
+ok('and the picture is there', near(rgb(100, 228), (220, 30, 30)), rgb(100, 228)); v.say('go ' + AT + '/top'); v.wait(lambda: v.title == 'top', 10); v.settle()
 kids = [d for d in os.listdir('/proc') if d.isdigit() and os.path.exists(f'/proc/{d}/exe') and os.path.basename(os.readlink(f'/proc/{d}/exe')) in ('rbl-page', 'rbl-net')]
 ok('no part is left behind but those of the open page', len(kids) <= 2, kids)
 new = []

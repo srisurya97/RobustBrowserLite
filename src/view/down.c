@@ -31,15 +31,22 @@ typedef struct {
     enum { NO_SUM, RIGHT, WRONG } verdict;
     child c;
     int fd, dir;                              /* its file and its folder, open while it needs them */
-    char folder[512];
+    char folder[512], place[80];
     sums s;
     lv_obj_t *line, *bar;
 } dl;
 static dl *L[MOST];
-static char folder[512];
+static char folder[512], place[80];
 static dl *offer;
 static lv_obj_t *sheet, *strip, *strip_l, *strip_r, *strip_bar, *list;
 static bool dirty, hidden;
+static char asked_place[80];                      /* where the file in question would have gone */
+static bool keep_it = true;                       /* the tick: that folder also for the next ones */
+static lv_obj_t *tick;
+static bool again_wanted;                         /* a question that waits for another folder: asked again when that is there */
+static char again_url[URL_MAX_LEN], again_name[300];
+static long long again_size;
+static sums again_sums;
 static int64_t asked;
 
 static int64_t ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
@@ -138,7 +145,8 @@ static void let_go(dl *d) {
     if (d->dir >= 0) close(d->dir);
     d->fd = d->dir = -1;
 }
-static bool take_folder(dl *d) { return d->dir >= 0 || (d->dir = open(d->folder, O_RDONLY | O_DIRECTORY | O_CLOEXEC)) >= 0; }
+/* the folder may be another one by now: then this file's is not there */
+static bool take_folder(dl *d) { return d->dir >= 0 || (!strcmp(d->place, *d->place ? place : "") && (d->dir = open(d->folder, O_RDONLY | O_DIRECTORY | O_CLOEXEC)) >= 0); }
 static void drop(dl *d) {
     child_end(&d->c);
     let_go(d);
@@ -164,7 +172,7 @@ static void forget(dl *d, bool file_too) {
 static void run(dl *d) {
     char p[320], from[32], q[URL_MAX_LEN + 400];
     struct stat st;
-    if (!take_folder(d)) { set(d, STOPPED, "its storage is not there"); return; }
+    if (!take_folder(d)) { set(d, STOPPED, "its folder is not the chosen one now, or its storage is not there"); return; }
     suffixed(d->name, ".part", p, sizeof p);
     if (d->fd < 0) {
         d->fd = openat(d->dir, p, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0644);
@@ -302,7 +310,7 @@ void down_folder(const char *path) {
         if (!d) break;
         d->fd = d->dir = -1; d->c = (child){.in = -1, .out = -1};
         snprintf(d->name, sizeof d->name, "%.*s", (int)(n - 9), e->d_name);
-        snprintf(d->folder, sizeof d->folder, "%s", folder);
+        snprintf(d->folder, sizeof d->folder, "%s", folder); snprintf(d->place, sizeof d->place, "%s", place);
         snprintf(d->url, sizeof d->url, "%s", b); snprintf(d->tag, sizeof d->tag, "%s", f[1]);
         if (strlen(f[3]) == 64) snprintf(d->s.hint, sizeof d->s.hint, "%s", f[3]);
         d->have = st.st_size; d->whole = atoll(f[2]);
@@ -327,7 +335,10 @@ void down_release(void) {
     say("released", "");
 }
 /* on another screen of the host: all goes on, only nothing is drawn */
-void down_hide(bool h) { hidden = h; dirty = true; }
+void down_hide(bool h) {
+    hidden = h; dirty = true;
+    if (!h && again_wanted) { again_wanted = false; down_offer(again_url, again_name, again_size, &again_sums); *asked_place = 0; }   /* also when the folder stayed as it was */
+}
 
 /* ---- the screens ---- */
 static void line_of(dl *d, char *b, size_t room) {
@@ -345,7 +356,7 @@ static void line_of(dl *d, char *b, size_t room) {
     else if (d->st == STOPPED) snprintf(b, room, "stopped: %s", d->why);
     else if (d->st == CHECKS) snprintf(b, room, "is being checked, %d %%", pc);
     else if (d->st == LOOKS) snprintf(b, room, "looks for its checksum");
-    else snprintf(b, room, "%s, saved", y);
+    else snprintf(b, room, "%s, saved in %s", y, *d->place ? d->place : d->folder);
 }
 static void close_sheet(void) { if (sheet) { lv_obj_delete(sheet); sheet = NULL; } }
 static void close_list(void) { if (list) { lv_obj_delete(list); list = NULL; } for (int i = 0; i < MOST; i++) if (L[i]) L[i]->line = L[i]->bar = NULL; }
@@ -376,17 +387,21 @@ static lv_obj_t *thin_bar(lv_obj_t *p, int x, int y, int w) {
     }
     return b;
 }
-static void on_no(lv_event_t *e) { (void)e; if (offer) drop(offer); close_sheet(); }
+static void keep_not(void) { if (tick) { tick = NULL; say("keep", "0"); } }
+static void on_tick(lv_event_t *e) { (void)e; keep_it = !keep_it; lv_obj_set_hidden(tick, !keep_it); }
+static void on_no(lv_event_t *e) { (void)e; if (offer) drop(offer); close_sheet(); keep_not(); }
 static void on_yes(lv_event_t *e) {
     (void)e;
     if (ms() - asked < 500) return;  /* a finger that was meant for the page */
-    if (offer) set(offer, WAITS, "");
+    if (offer) { take_folder(offer); set(offer, WAITS, ""); }
     offer = NULL; close_sheet();
+    if (tick) { tick = NULL; say("keep", keep_it ? "1" : "0"); }
 }
 static void on_pause(lv_event_t *e) { dl *d = lv_event_get_user_data(e); child_end(&d->c); set(d, PAUSED, ""); }
 static void on_go(lv_event_t *e) { dl *d = lv_event_get_user_data(e); d->tries = 0; set(d, WAITS, ""); }
 static void on_cancel(lv_event_t *e) { dl *d = lv_event_get_user_data(e); child_end(&d->c); if (take_folder(d)) forget(d, true); drop(d); }
 static void on_clear(lv_event_t *e) { drop(lv_event_get_user_data(e)); }
+static void on_where(lv_event_t *e) { (void)e; say("where", "0"); }   /* the host shows its folders: this program does not see them */
 static void show_list(void) {
     int32_t was = list ? lv_obj_get_scroll_y(lv_obj_get_child(list, 1)) : 0;
     close_list();
@@ -396,6 +411,18 @@ static void show_list(void) {
     lv_obj_t *in = box(list, TH.bg, 0, 0, HEAD_H, W, H - NAV - HEAD_H);
     lv_obj_set_scrollable(in, true); lv_obj_set_scroll_dir(in, LV_DIR_VER);
     int y = 0, w = W - 2 * PAD;
+    if (*folder) {
+        lv_obj_t *c = box(in, TH.card, R_CARD, PAD, 0, w, 100);
+        lv_obj_set_style_border_width(c, 2, 0); lv_obj_set_style_border_color(c, lv_color_hex(TH.edge), 0);
+        int at = 24, room = w - 64 - (*place ? 190 : 0);
+        lines(c, "new files go into", F_SMALL, TH.muted, room, &at); at += 4;
+        lines(c, *place ? place : folder, F_ROW, TH.text, room, &at); at += 24;
+        if (at < 128) at = 128;
+        if (*place) button(c, "change", false, w - 32 - 170, (at - 80) / 2, 170, on_where, NULL);
+        lv_obj_set_height(c, at);
+        y = at + 16;
+    }
+    const int top = y;
     for (int i = MOST - 1; i >= 0; i--) {
         dl *d = L[i];
         if (!d || d->st == ASKED) continue;
@@ -424,11 +451,12 @@ static void show_list(void) {
         lv_obj_set_height(c, at);
         y += at + 16;
     }
-    if (!y) lv_obj_set_pos(text(in, "nothing here", F_ROW, TH.muted), PAD, 20);
+    if (y == top) lv_obj_set_pos(text(in, *folder ? "no downloads yet" : "no storage is there for downloads", F_ROW, TH.muted), PAD + 4, y + 14);
     lv_obj_update_layout(in);
     lv_obj_scroll_to_y(in, was, LV_ANIM_OFF);
 }
 static void on_strip(lv_event_t *e) { (void)e; show_list(); }
+void down_list(void) { if (!sheet) show_list(); }
 static void numbers(void) {   /* the parts of the screens that move, and the same for the host */
     dl *top = NULL;
     int n = 0, busy = 0, go = 0;
@@ -449,7 +477,7 @@ static void numbers(void) {   /* the parts of the screens that move, and the sam
     if (hidden) return;
     if (!n) { if (strip) { lv_obj_delete(strip); strip = NULL; page_height(0); } return; }
     if (!strip) {
-        strip = box(lv_screen_active(), TH.card, R_TILE, PAD, H - NAV - STRIP + 6, W - 2 * PAD, STRIP - 8);
+        strip = box(lv_screen_active(), TH.card, R_TILE, PAD, H - BELOW - 10 - STRIP + 6, W - 2 * PAD, STRIP - 8);
         lv_obj_set_style_border_width(strip, 2, 0); lv_obj_set_style_border_color(strip, lv_color_hex(TH.edge), 0);
         strip_l = text(strip, "", F_SMALL, TH.text); lv_obj_set_pos(strip_l, 26, 16);
         lv_label_set_long_mode(strip_l, LV_LABEL_LONG_MODE_DOTS); lv_obj_set_size(strip_l, W - 2 * PAD - 52 - 210, F_SMALL->line_height);
@@ -470,6 +498,8 @@ static void numbers(void) {   /* the parts of the screens that move, and the sam
     lv_obj_align(strip_r, LV_ALIGN_TOP_RIGHT, -26, 16);
     lv_bar_set_value(strip_bar, top->st == DONE ? 1000 : pc * 10, LV_ANIM_OFF);
 }
+/* asked while the question is open: the host shows its folders, then it is asked again */
+static void on_other(lv_event_t *e) { (void)e; if (ms() - asked < 500) return; again_wanted = offer != NULL; tick = NULL; if (offer) { if (!*asked_place) snprintf(asked_place, sizeof asked_place, "%s", place); snprintf(again_url, sizeof again_url, "%s", offer->url); again_size = offer->whole; again_sums = offer->s; snprintf(again_name, sizeof again_name, "filename=\"%s\"", offer->name); drop(offer); } close_sheet(); say("where", "1"); }
 void down_offer(const char *url, const char *cd, long long size, const sums *k) {
     char s[1500], a[32], b[32];
     int slot = -1, y = 32, w = W - 2 * PAD - 64;
@@ -487,7 +517,7 @@ void down_offer(const char *url, const char *cd, long long size, const sums *k) 
     L[slot] = offer = d;
     d->st = ASKED; d->fd = d->dir = -1; d->c = (child){.in = -1, .out = -1}; d->whole = size; d->s = *k;
     snprintf(d->url, sizeof d->url, "%s", url);
-    snprintf(d->folder, sizeof d->folder, "%s", folder);
+    snprintf(d->folder, sizeof d->folder, "%s", folder); snprintf(d->place, sizeof d->place, "%s", place);
     if (!take_folder(d)) { drop(d); return; }
     find_name(d, cd); free_name(d);
     bool fat = false;
@@ -501,9 +531,19 @@ void down_offer(const char *url, const char *cd, long long size, const sums *k) 
     lines(c, d->name, F_BIG, TH.text, w, &y); y += 14;
     snprintf(s, sizeof s, "%s from %.*s", size_of(size, a, sizeof a), (int)strcspn(host_of(url), "/?#"), host_of(url));
     lines(c, s, F_SMALL, TH.muted, w, &y); y += 6;
-    snprintf(s, sizeof s, "into %s, %s free", folder, size_of(left, b, sizeof b));
+    snprintf(s, sizeof s, "into %s, %s free", *place ? place : folder, size_of(left, b, sizeof b));
     lines(c, s, F_SMALL, TH.muted, w, &y); y += 6;
     if (d->have) { snprintf(s, sizeof s, "%s of it are here already.", size_of(d->have, a, sizeof a)); lines(c, s, F_SMALL, TH.text, w, &y); y += 6; }
+    if (*place) { y += 8; button(c, "another folder", false, 32, y, w, on_other, NULL); y += 80 + 10; }
+    if (*asked_place && strcmp(asked_place, place)) {   /* it was changed for this file */
+        lv_obj_t *r = box(c, TH.card, 0, 32, y, w, 64), *b = box(r, TH.card, 10, 0, 10, 44, 44);
+        lv_obj_set_style_border_width(b, 3, 0); lv_obj_set_style_border_color(b, lv_color_hex(TH.muted), 0);
+        tick = text(b, LV_SYMBOL_OK, F_ROW, th_ink(TH.accent)); lv_obj_center(tick);
+        keep_it = true;
+        lv_obj_align(text(r, "remember this folder", F_ROW, TH.text), LV_ALIGN_LEFT_MID, 62, 0);
+        tapped(r, on_tick, NULL);
+        y += 64 + 10;
+    }
     if (*k->hint) { lines(c, "The page names its checksum: it will be compared.", F_SMALL, TH.muted, w, &y); y += 6; }
     if (need >= 0 && left >= 0 && need > left) { lines(c, "There is not enough room for it.", F_SMALL, th_ink(TH.warn), w, &y); y += 6; }
     if (fat && size > 0xffffffffLL) { lines(c, "This storage is FAT32: it cannot hold a file of 4 GB or more.", F_SMALL, th_ink(TH.warn), w, &y); y += 6; }
@@ -518,8 +558,9 @@ void down_offer(const char *url, const char *cd, long long size, const sums *k) 
     asked = ms();
     say("offer", d->name);
 }
+void down_place(const char *w) { snprintf(place, sizeof place, "%s", w); dirty = true; }
 bool down_back(void) {
-    if (sheet) { if (offer) drop(offer); close_sheet(); return true; }
+    if (sheet) { if (offer) drop(offer); close_sheet(); keep_not(); return true; }
     if (list) { close_list(); return true; }
     return false;
 }

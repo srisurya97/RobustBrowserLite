@@ -85,7 +85,7 @@ static inline void lock_world(int spaces, uid_t id, const char *resolv, const ch
     LOCK(syscall(SYS_close_range, from, ~0u, 0) && errno != ENOSYS);
     if (errno == ENOSYS) for (unsigned i = from; i < 1024; i++) close((int)i);
     LOCK(unshare(CLONE_NEWNS | spaces));
-    LOCK(mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL));
+    LOCK(mount(NULL, "/", NULL, MS_REC | MS_SLAVE, NULL));   /* nothing of ours goes out; a storage the host takes away goes from here too */
     LOCK(mount("empty", "/tmp", "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, "size=256k,mode=755"));
     LOCK(chdir("/tmp"));
     if (resolv || hosts) { LOCK(mkdir("etc", 0755)); lock_put("etc/resolv.conf", resolv); lock_put("etc/hosts", hosts); }

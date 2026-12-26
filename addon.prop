@@ -10,3 +10,4 @@ arch=arm64
 minRobustBoot=0.7.1
 start=rbl-view
 rights=screen,network,downloads,background
+memory=1200

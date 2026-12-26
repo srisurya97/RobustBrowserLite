@@ -17,7 +17,7 @@ const ROLES = {navigation: 'nav', contentinfo: 'footer', complementary: 'aside'}
 const plain = s => s.replace(/[\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f]/g, '').replace(/[\u2010\u2011\u2212]/g, '-')
     .replace(/[\u2002-\u200a\u202f\u205f\u3000]/g, ' ').replace(/[\u2190]/g, '<-').replace(/[\u2192\u279c\u27a1]/g, '->')
     .replace(/[\u25cf\u25aa\u2219\u30fb]/g, '\u2022').replace(/[\u2713\u2714]/g, 'yes').replace(/[\u2717\u2718]/g, 'no')
-    .replace(/[\u2032]/g, "'").replace(/[\u2033]/g, '"').replace(/[\ud800-\udbff][\udc00-\udfff]/g, '');
+    .replace(/[\u2032]/g, "'").replace(/\u203a/g, '>').replace(/\u2039/g, '<').replace(/[\u2033]/g, '"').replace(/[\ud800-\udbff][\udc00-\udfff]/g, '');
 
 // P: window.js's side of the page (what is chosen, who listens, numbers for the elements that can be tapped)
 export function flatten(P, emit) {
