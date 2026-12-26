@@ -1,0 +1,31 @@
+/* doc.h: a page's records read once and laid out for a width. */
+#ifndef RBL_DOC_H
+#define RBL_DOC_H
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include "lvgl.h"
+#include "../format.h"
+
+typedef struct { const rbl_rec *r; const char *s; } item;                 /* a record in the page's own memory */
+typedef struct { const char *s; uint32_t len; int32_t x, y, w; const lv_font_t *font; uint8_t style; uint32_t link; bool head; } run;
+typedef struct { int32_t y, h; } card;                                   /* behind a table or code, as RobustBoot's lists */
+typedef struct { int32_t y, h; uint32_t item; } bar;                      /* a fold's line, tapped to open it */
+typedef struct {
+    char *mem; size_t len;
+    item *it; uint32_t nit;
+    run *runs; uint32_t nrun, crun;
+    bar *bars; uint32_t nbar, cbar;
+    card *cards; uint32_t ncard, ccard;
+    int32_t *lines; uint32_t nline, cline;                                /* y of thin lines */
+    bool *open;                                                           /* per item: this fold is open */
+    const char *title; uint32_t title_len;
+    int32_t width, height;
+} doc;
+
+bool doc_read(doc *d, char *mem, size_t len);   /* takes mem over */
+void doc_layout(doc *d, int32_t width);
+void doc_free(doc *d);
+const item *doc_link(const doc *d, uint32_t item);        /* a run's link */
+int32_t doc_anchor(const doc *d, const char *id);         /* its y, -1: not there */
+#endif

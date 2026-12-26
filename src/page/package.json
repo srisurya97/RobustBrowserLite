@@ -1,0 +1,7 @@
+{
+  "name": "robustbrowserlite-page",
+  "private": true,
+  "license": "GPL-2.0-only",
+  "dependencies": {"core-js": "3.52.0", "linkedom": "0.18.15"},
+  "devDependencies": {"esbuild": "0.28.2"}
+}
