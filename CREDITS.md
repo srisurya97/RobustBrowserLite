@@ -16,3 +16,5 @@
 | Roboto, Roboto Mono | Apache-2.0 | letters, as made for RobustBoot |
 
 Colours, sizes, icons and the look: RobustBoot.
+
+The full text of each licence: [licenses/](licenses).
