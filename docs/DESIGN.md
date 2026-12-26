@@ -32,7 +32,7 @@ finds a fault in one of them and takes it over. If a step fails, the part does n
 | Files | an empty, read-only root | the same, with copies of `resolv.conf` and `hosts` |
 | Network | none: a network of its own with nothing in it | the device's |
 | User | 28101, no capabilities, no way to new ones | 28102, the same |
-| System calls | 21: memory, its pipes, the clock | about 60: also internet sockets, threads, reading files |
+| System calls | 19: memory, its pipes, the clock | about 60: also internet sockets, threads, reading files |
 | Programs, new machine code | never | never |
 
 A call that is not on the list ends the part at once. `tests/escape.c` locks itself in the same way and then tries to get out:
