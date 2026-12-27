@@ -17,14 +17,12 @@ tables and links, in RobustBoot's own look.
 <img src="docs/img/lineageos.png" width="300" alt="The LineageOS download page in RobustBrowserLite">
 <img src="docs/img/download.png" width="300" alt="The question before a download: name, size, site, room, checksum">
 
-## State
-| Step | |
+## Version
+| | |
 |---|---|
-| 1. Pages with text, links, lists, tables, code; back, reload, folded menus | done |
-| 2. The pages' own JavaScript, buttons, tick boxes, choices, forms | done: the download pages of LineageOS, GitHub, SourceForge and crDroid show their files |
-| 3. The sandbox: the parts that meet a site are locked in by the kernel | done |
-| 4. Downloads with resume and checksum, pictures, going on in the background | done |
-| 5. On the phone, as RobustBoot's first plugin | done: one signed zip for RobustBoot 0.7.1 or newer |
+| RobustBrowserLite | **0.1.2**, 2026-12-27 ([download](https://github.com/srisurya97/RobustBrowserLite/releases/tag/v0.1.2)); every version: [changelog.txt](changelog.txt) |
+| Needs | RobustBoot 0.7.1 or newer |
+| Tried on | a Redmi 4X, with Linux 7.4 and 4.19; the download pages of LineageOS, GitHub, SourceForge and crDroid show their files |
 
 ## Install
 RobustBoot 0.7.1 or newer. Copy the zip from [Releases](https://github.com/srisurya97/RobustBrowserLite/releases) to the SD card, then
@@ -38,10 +36,31 @@ tools/window.sh       then open http://localhost:8790: the phone's screen, used 
 tests/run.sh          the tests
 ```
 
-## How it works
-Three programs, so that a site's code never meets the network, the files or the screen, and the kernel ends the one that tries: [docs/DESIGN.md](docs/DESIGN.md).
+## Folders
+| Path | What |
+|---|---|
+| `src/page/` | `rbl-page`: turns a page into records, runs its JavaScript and WebAssembly, pictures |
+| `src/net/` | `rbl-net`: fetches pages and files |
+| `src/view/` | `rbl-view`: draws, reads touches, starts the other two; the fonts |
+| `src/format.h`, `src/lock.h` | what the three say to each other; the sandbox |
+| `build/` | the build container, the build, packing as a plugin |
+| `tests/` | the tests: pages, pictures, breaking out of the sandbox |
+| `tools/` | on a computer: the browser in a window, pictures of a page |
+| `licenses/` | the licenses' texts; they go into the plugin |
+| `docs/` | the documents |
+| `addon.prop`, `VERSION`, `versions.lock`, `changelog.txt` | what RobustBoot reads, this version, the sources with checksums, all versions |
 
-## Made by others
+## Documents
+| I want to | Read |
+|---|---|
+| fetch, build, test, put it on a phone, repair | [docs/BRINGUP.md](docs/BRINGUP.md) |
+| commit, tag, release | [docs/WORKFLOW.md](docs/WORKFLOW.md) |
+| understand the three programs, the lock, downloads | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| add a source, a function for scripts, a word to RobustBoot | [docs/HOW-TO.md](docs/HOW-TO.md) |
+| know what is pending | [docs/TODO.md](docs/TODO.md) |
+| make a release's files and texts | [docs/templates/](docs/templates/RELEASE-FILES.md) |
+
+## Parts made by others
 Everything from other projects that is in the browser, and the version used:
 
 | | Version | License | For |
@@ -59,10 +78,10 @@ Everything from other projects that is in the browser, and the version used:
 | [libpng](http://www.libpng.org) | 1.6.59 | libpng | PNG pictures |
 | [libwebp](https://chromium.googlesource.com/webm/libwebp) | 1.5.0 | BSD-3-Clause | WebP pictures |
 | [musl](https://musl.libc.org) | 1.2.5 | MIT | the C library |
-| Roboto, Roboto Mono | as in [RobustBoot](https://github.com/srisurya97/RobustBoot) | Apache-2.0 | letters |
+| [Roboto, Roboto Mono](https://fontsource.org) | as in [RobustBoot](https://github.com/srisurya97/RobustBoot) | Apache-2.0 | letters |
 
 LinkeDOM brings its own helpers: boolbase, css-select, css-what, cssomnom, dom-serializer, domelementtype, domhandler, domutils, entities,
-htmlparser2, nth-check and uhyphen, in the versions of [package-lock.json](src/page/package-lock.json).
+htmlparser2, nth-check and uhyphen, in the versions of [package-lock.json](src/page/package-lock.json). [esbuild](https://esbuild.github.io) (MIT) is used for the build only.
 
 [versions.lock](versions.lock) and package-lock.json hold the address and checksum of every download. Mbed TLS, zlib, the picture
 libraries and musl are Alpine Linux 3.22's packages; the versions above are those of the present build. The licenses' texts are in [licenses](licenses).

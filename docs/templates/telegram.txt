@@ -1,0 +1,16 @@
+RobustBrowserLite | <VERSION> | Browser plugin for RobustBoot | arm64
+
+👨‍💻Author: @VSS997
+📅Build Date: <December 27, 2026>
+⚙️Needs: RobustBoot 0.7.1 or newer
+
+📋Changelog:
+- <short, one line each, at most five>
+
+🗒Notes:
+- Copy the zip to the SD card, then in RobustBoot: install, the zip, add
+- An older version is replaced
+- Light browser: no video, no signing in
+
+⬇️Download: github.com/srisurya97/RobustBrowserLite/releases/tag/v<VERSION>
+🔗Source: github.com/srisurya97/RobustBrowserLite

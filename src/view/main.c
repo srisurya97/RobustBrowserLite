@@ -1,5 +1,5 @@
 /* rbl-view: the browser's screen, and the part that starts the other two. It draws and reads touches; a site's code and
- * text reach it only as the records of format.h. docs/DESIGN.md has the whole picture.
+ * text reach it only as the records of format.h. docs/ARCHITECTURE.md has the whole picture.
  *
  *   rbl-view --frame <file> [--size 720x1280] [--white] [--accent a6b85c] [--ca file] [--own-ports] [--downloads folder] [--place its name] [--paced] [--framed] [address]
  * The picture is in <file>, 4 bytes a pixel (blue, green, red, nothing). Words on stdin and stdout, a line each:

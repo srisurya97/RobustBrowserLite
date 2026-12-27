@@ -68,6 +68,11 @@ While it is not whole, the file is `<name>.part`, and `<name>.part.txt` holds it
 connection it tries again by itself, up to 8 times without progress; after a restart it is in the list, paused. If the site has another file
 by then, it starts from the beginning. Three at once, the others wait.
 
+## The folder for downloads
+The browser sees one folder and is told what it is called ("SD card, Download"). "another folder" in the question before a download, or "change"
+in the list of downloads, asks the host (`where`); the user chooses there, outside of the browser. The tick "remember this folder" says
+whether later files go there too (`keep`).
+
 ## Pictures
 JPEG, PNG and WebP. The page's `rbl-net` fetches those near what is on the screen; `rbl-page --pictures`, a second locked program that
 never sees the page, turns them into pixels of the size there is room for. A picture that breaks or stalls it (12 s) shows its words, and the
@@ -78,6 +83,16 @@ next one gets a new program. Pixels are only in memory, 40 MB at most: the farth
 `loads <n> <percent> <name>` tells the host how far they are, for a line on its own screens. `show` brings the page back as it is by then.
 Before the host unmounts or formats a storage or restarts, it says `release`: downloads pause, every file and folder is closed, `released` is
 the answer. The parts run with a lower priority than the host, and if memory runs out they end first.
+
+## Long pages
+A page is read by one core, step after step: that is how JavaScript works. A long one (over 250,000 letters) therefore shows its
+beginning first, 80,000 letters from where its main part starts, without scripts. All of it follows in the same place. On a Redmi 4X
+a long Wikipedia article shows its first words after 2 seconds instead of 11.
+
+## Searching
+Words in the address line go to Brave Search: it answers a browser that says what it is. Google, DuckDuckGo and others ask for a test
+that needs a full browser (frames, drawing surfaces, cookies). This one does not pretend to be another, so on Google's test page it says so
+and offers the address line.
 
 ## The document
 What `rbl-page` hands over (`src/format.h`): records of a 16 byte head and text. Blocks (paragraph, heading, list item, code, quote,
@@ -98,35 +113,15 @@ names its main part, what stands before and after it is folded into "menu" and "
 | an address | 10 redirects, 15 s to connect, ends after 20 s without data |
 | back | 64 pages; each is fetched again |
 
+## Look
+RobustBoot's: `src/view/theme.h` and the fonts are copies of its `core/rb-ui/src`, and its rules hold here
+([its DESIGN.md](https://github.com/srisurya97/RobustBoot/blob/main/docs/design/DESIGN.md)). Links use the accent.
+
 ## The host
 `rbl-view` draws into a file in memory and speaks words on stdin and stdout; the list is at the top of `src/view/main.c`.
 `tools/host.py` is the host on a computer. RobustBoot is the host on the phone.
 
-## Look
-RobustBoot's: `src/view/theme.h` and the fonts are copies of its `core/rb-ui/src`, and its rules hold here
-([DESIGN.md](https://github.com/srisurya97/RobustBoot/blob/main/docs/design/DESIGN.md)). Links use the accent.
-
-## The build
-`versions.lock` and `src/page/package-lock.json` name every source with its checksum. Mbed TLS, zlib, libjpeg-turbo, libpng, libwebp and musl come from Alpine 3.22.
-
-`build/addon.sh <RobustBoot's folder> [key folder]` packs `out/` as a plugin.
-
-## Long pages
-A page is read by one core, step after step: that is how JavaScript works. A long one (over 250,000 letters) therefore shows its
-beginning first, 80,000 letters from where its main part starts, without scripts. All of it follows in the same place. On a Redmi 4X
-a long Wikipedia article shows its first words after 2 seconds instead of 11.
-
-## Searching
-Words in the address line go to Brave Search: it answers a browser that says what it is. Google, DuckDuckGo and others ask for a test
-that needs a full browser (frames, drawing surfaces, cookies). This one does not pretend to be another, so on Google's test page it says so
-and offers the address line.
-
-## The folder for downloads
-The browser sees one folder and is told what it is called ("SD card, Download"). "another folder" in the question before a download, or "change"
-in the list of downloads, asks the host (`where`); the user chooses there, outside of the browser. The tick "remember this folder" says
-whether later files go there too (`keep`).
-
 ## Inside RobustBoot
 `--framed`: RobustBoot draws the title, the border and the bar with back and home. `--paced`: two pictures in the file, so that one
 is drawn while the other is shown; 56 pictures a second when scrolling on a Redmi 4X. The words of both sides:
-[RobustBoot's plugin standard](https://github.com/srisurya97/RobustBoot/blob/robustboot-mainline-7.4/docs/design/ADDONS.md).
+[RobustBoot's plugin standard](https://github.com/srisurya97/RobustBoot/blob/main/docs/design/ADDONS.md).

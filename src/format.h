@@ -1,4 +1,4 @@
-/* format.h: what the three programs say to each other (docs/DESIGN.md). Everything is a record: a 16 byte head and len bytes
+/* format.h: what the three programs say to each other (docs/ARCHITECTURE.md). Everything is a record: a 16 byte head and len bytes
  * after it. No program trusts another one's: lengths are checked, unknown types skipped. */
 #ifndef RBL_FORMAT_H
 #define RBL_FORMAT_H

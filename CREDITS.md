@@ -1,4 +1,8 @@
-# Made with
+# Credits
+
+Made by srisurya (@VSS997), with Claude Code. This file goes into the plugin, beside the licenses' texts. Versions: [README](README.md#parts-made-by-others).
+
+## Made with
 | | License | For |
 |---|---|---|
 | [QuickJS-ng](https://github.com/quickjs-ng/quickjs) | MIT | JavaScript |
@@ -16,6 +20,6 @@
 | [Mozilla's certificates](https://curl.se/docs/caextract.html) | MPL-2.0 | whom to trust |
 | Roboto, Roboto Mono | Apache-2.0 | letters, as made for RobustBoot |
 
-Colours, sizes, icons and the look: RobustBoot.
+Colours, sizes, icons and the look: [RobustBoot](https://github.com/srisurya97/RobustBoot).
 
 The full text of each licence: [licenses/](licenses).
