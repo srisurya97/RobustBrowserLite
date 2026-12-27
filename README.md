@@ -47,7 +47,7 @@ tests/run.sh          the tests
 | `tests/` | the tests: pages, pictures, breaking out of the sandbox |
 | `tools/` | on a computer: the browser in a window, pictures of a page |
 | `licenses/` | the licenses' texts; they go into the plugin |
-| `docs/` | the documents |
+| `docs/` | the documents; `docs/brand/`: logo and watermark |
 | `addon.prop`, `VERSION`, `versions.lock`, `changelog.txt` | what RobustBoot reads, this version, the sources with checksums, all versions |
 
 ## Documents

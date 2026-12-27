@@ -8,6 +8,7 @@
 | [WORKFLOW.md](WORKFLOW.md) | branch, commit, tag, release |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | the three programs, the lock, scripts, downloads, limits |
 | [HOW-TO.md](HOW-TO.md) | adding a source, a function for scripts, a word to the host |
+| [brand/README.md](brand/README.md) | logo, mark, icon, watermark, cover: the files and their rules |
 | [TODO.md](TODO.md) | what is pending |
 | [templates/RELEASE-FILES.md](templates/RELEASE-FILES.md), [release-notes.md](templates/release-notes.md), [telegram.txt](templates/telegram.txt) | for a release |
 
