@@ -1,0 +1,12 @@
+RobustBrowserLite: what changed, version by version, newest first.
+Dates are year-month-day.
+
+
+0.1.1 (2026-12-27)
+------------------
+- The first published version, an add-on for RobustBoot 0.7.1 or newer.
+- Pages with text, links, lists, tables, forms and their own JavaScript.
+- Pictures: JPEG, PNG and WebP, decoded by a locked program of their own.
+- Downloads in the background: they go on after a break, with a checksum, into a folder of your choice.
+- Address line at the bottom, search; a search Google refuses keeps its words and goes on with Brave Search.
+- The page and network parts lock themselves in a sandbox.
