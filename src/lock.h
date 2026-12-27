@@ -97,6 +97,7 @@ static inline void lock_world(int spaces, uid_t id, const char *resolv, const ch
     LOCK(setresuid(0, 0, 0) == 0);
     LOCK(prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) || prctl(PR_SET_DUMPABLE, 0, 0, 0, 0));
     lock_limit(RLIMIT_CORE, 0);
+    signal(SIGXFSZ, SIG_IGN);   /* a message for a log file is then only lost; without this it would end the program */
     if (!file) lock_limit(RLIMIT_FSIZE, 0);
 }
 

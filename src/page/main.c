@@ -12,6 +12,7 @@
 #include "../format.h"
 #include "../lock.h"
 #include "quickjs.h"
+#include "wasm.h"
 
 #define TASK_MS 20000     /* processor time one piece of script may take */
 #define SLEEP_MS 60000    /* nobody touched the page for so long: its timers rest until somebody does */
@@ -58,6 +59,7 @@ static void drop(msg *m) { free(m->s); free(m); }
 static int64_t clock_ms(clockid_t c) { struct timespec t; clock_gettime(c, &t); return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
 static int64_t born, task;
 static int too_long(JSContext *c, void *u) { (void)c; (void)u; return clock_ms(CLOCK_PROCESS_CPUTIME_ID) - task > TASK_MS; }
+static bool too_late(void) { return too_long(NULL, NULL); }
 static void fresh(void) { task = clock_ms(CLOCK_PROCESS_CPUTIME_ID); }
 
 /* ---- the document, gathered and sent when it is new ---- */
@@ -114,6 +116,13 @@ FN(js_url) { NEED(2); return sends(c, M_URL, JS_ToBool(c, v[0]) > 0, 0, v[1]); }
 FN(js_busy) { NEED(1); put(M_BUSY, JS_ToBool(c, v[0]) > 0, 0, "", 0); return JS_UNDEFINED; }
 FN(js_now) { (void)v; NEED(0); return JS_NewInt64(c, clock_ms(CLOCK_MONOTONIC) - born); }
 FN(js_log) { NEED(1); const char *s = JS_ToCString(c, v[0]); if (s) fprintf(stderr, "page: %.400s\n", s); JS_FreeCString(c, s); return JS_UNDEFINED; }
+FN(js_text) {   /* bytes (ArrayBuffer, Uint8Array) as UTF-8 */
+    size_t len; NEED(1);
+    const uint8_t *b = JS_IsArrayBuffer(v[0]) ? JS_GetArrayBuffer(c, &len, v[0]) : JS_GetUint8Array(c, &len, v[0]);
+    if (!b) { if (JS_HasException(c)) return JS_EXCEPTION; return JS_NewString(c, ""); }
+    size_t mark = len >= 3 && !memcmp(b, "\xef\xbb\xbf", 3) ? 3 : 0;
+    return JS_NewStringLen(c, (const char *)b + mark, len - mark);
+}
 FN(js_run) {   /* text, its address, is it a module */
     size_t len; NEED(3);
     const char *s = JS_ToCStringLen(c, &len, v[0]), *name = JS_ToCString(c, v[1]);
@@ -135,6 +144,13 @@ FN(js_run) {   /* text, its address, is it a module */
     return r;
 }
 
+/* an answer from the network for a script: its number, its head as text, its body as the bytes it is */
+static void answer(JSContext *c, const msg *m, JSValue *a) {
+    const char *cut = memmem(m->s, m->r.len, "\n\n", 2);
+    size_t head = cut ? (size_t)(cut - m->s) : m->r.len, at = cut ? head + 2 : head;
+    a[0] = JS_NewUint32(c, m->r.id); a[1] = JS_NewStringLen(c, m->s, head); a[2] = JS_NewArrayBufferCopy(c, (const uint8_t *)m->s + at, m->r.len - at);
+}
+
 /* ---- modules: a script's import waits here until its text has come ---- */
 static char *mod_name(JSContext *c, const char *base, const char *name, void *u) {
     (void)u;
@@ -152,9 +168,10 @@ static JSModuleDef *mod_load(JSContext *c, const char *url, void *u) {
     while (JS_IsBool(t)) {   /* on the way: other scripts' texts are taken in meanwhile, everything else waits */
         msg *got = take();
         if (got->r.type == M_REPLY) {
-            JSValue v[2] = {JS_NewUint32(c, got->r.id), JS_NewStringLen(c, got->s, got->r.len)}, r = JS_Call(c, g, host, 2, v);
+            JSValue v[3], r;
+            answer(c, got, v); r = JS_Call(c, g, host, 3, v);
             bool ours = JS_IsBool(r) && JS_ToBool(c, r) > 0;
-            JS_FreeValue(c, r); JS_FreeValue(c, v[0]); JS_FreeValue(c, v[1]);
+            JS_FreeValue(c, r); JS_FreeValue(c, v[0]); JS_FreeValue(c, v[1]); JS_FreeValue(c, v[2]);
             if (ours) { drop(got); t = JS_Call(c, f, host, 1, &a); continue; }
         }
         msg **p = &later;
@@ -207,10 +224,15 @@ static void handle(msg *m) {
             opened = true;
             call("open", 2, a);
         }
-    } else if (opened && (m->r.type == M_REPLY || m->r.type == M_TYPE)) {
+    } else if (opened && m->r.type == M_REPLY) {
+        JSValue a[3];
+        answer(cx, m, a);
+        free(m->s); m->s = NULL;
+        call("reply", 3, a);
+    } else if (opened && m->r.type == M_TYPE) {
         JSValue a[2] = {JS_NewUint32(cx, m->r.id), JS_NewStringLen(cx, m->s, m->r.len)};
         free(m->s); m->s = NULL;
-        call(m->r.type == M_REPLY ? "reply" : "type", 2, a);
+        call("type", 2, a);
     } else if (opened && m->r.type == M_TAP) {
         JSValue a[1] = {JS_NewUint32(cx, m->r.id)};
         call("tap", 1, a);
@@ -235,9 +257,10 @@ int main(int argc, char **argv) {   /* argv[1]: MiB the page may use; the view k
     JSValue g = JS_GetGlobalObject(cx);
     host = JS_NewObject(cx);
     static const struct { const char *n; JSCFunction *f; int k; } F[] = {{"emit", js_emit, 5}, {"commit", js_commit, 0}, {"drop", js_drop, 0},
-        {"fetch", js_fetch, 2}, {"go", js_go, 1}, {"url", js_url, 2}, {"busy", js_busy, 1}, {"now", js_now, 0}, {"log", js_log, 1}, {"run", js_run, 3}};
+        {"fetch", js_fetch, 2}, {"go", js_go, 1}, {"url", js_url, 2}, {"busy", js_busy, 1}, {"now", js_now, 0}, {"log", js_log, 1}, {"run", js_run, 3}, {"text", js_text, 1}};
     for (size_t i = 0; i < sizeof F / sizeof *F; i++) JS_SetPropertyStr(cx, host, F[i].n, JS_NewCFunction(cx, F[i].f, F[i].n, F[i].k));
     JS_SetPropertyStr(cx, host, "most", JS_NewUint32(cx, (uint32_t)most));
+    if (!wasm_start(cx, host, (uint64_t)most << 19, too_late)) return 3;     /* half of it for WebAssembly memories */
     JS_SetPropertyStr(cx, g, "__host", JS_DupValue(cx, host));
     fresh();
     JSValue f = JS_ReadObject(cx, qjsc_page, qjsc_page_size, JS_READ_OBJ_BYTECODE), r = JS_IsException(f) ? f : JS_EvalFunction(cx, f);

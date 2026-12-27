@@ -1,5 +1,6 @@
 # name  version  address  sha256
 lvgl     9.6.0   https://github.com/lvgl/lvgl/archive/refs/tags/v9.6.0.tar.gz              b20ee3acc1bba13c62d854f9ebd62e4c51e0b443b1e0225892e86442defa84df
 quickjs  0.19.0  https://github.com/quickjs-ng/quickjs/archive/refs/tags/v0.19.0.tar.gz    99e20b45dc75293abad3a795957de1a5302e16bdbc707c93550aaf20c9891baf
+wasm3    0.9.2-28ecb9a  https://github.com/wasm3/wasm3/archive/28ecb9af6d2040e474a70f7cb7f43666740141fb.tar.gz  5ecbb8851bd9acb54a83be10f0536167cb0da13b007406578761672b0bd94b18
 curl     8.24.0  https://curl.se/download/curl-8.24.0.tar.xz                               fc2186817a3966cc99567da5d7284bcd5ed0538d654a634f666ebeeeebe4b174
 cacert   2026-12-03  https://curl.se/ca/cacert-2026-12-03.pem                              e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12

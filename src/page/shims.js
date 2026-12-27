@@ -12,7 +12,8 @@ if (!globalThis.Intl) {
         Segmenter: make(() => '', {segment: s => [...s].map((c, i) => ({segment: c, index: i}))})};
 }
 if (!globalThis.TextEncoder) {
+    const utf8 = globalThis.__host.text;
     globalThis.TextEncoder = class { encoding = 'utf-8'; encode(s = '') { const b = unescape(encodeURIComponent(String(s).replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '\ufffd'))), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; } encodeInto(s, to) { const a = this.encode(s).subarray(0, to.length); to.set(a); return {read: s.length, written: a.length}; } };
-    globalThis.TextDecoder = class { encoding = 'utf-8'; decode(v) { if (!v) return ''; const a = v instanceof ArrayBuffer ? new Uint8Array(v) : new Uint8Array(v.buffer, v.byteOffset, v.byteLength); let s = ''; for (let i = 0; i < a.length;) { const c = a[i++], n = c < 0x80 ? 0 : c >> 5 === 6 ? 1 : c >> 4 === 14 ? 2 : c >> 3 === 30 ? 3 : -1; let p = n < 0 ? 0xfffd : n ? c & (0x3f >> n) : c; for (let k = 0; k < n; k++) { if ((a[i] & 0xc0) !== 0x80) { p = 0xfffd; break; } p = p << 6 | a[i++] & 63; } s += String.fromCodePoint(p > 0x10ffff ? 0xfffd : p); } return s.replace(/^\ufeff/, ''); } };
+    globalThis.TextDecoder = class { encoding = 'utf-8'; decode(v) { return !v ? '' : utf8(ArrayBuffer.isView(v) ? new Uint8Array(v.buffer, v.byteOffset, v.byteLength) : v); } };
 }
 if (!globalThis.console) globalThis.console = {log() {}, info() {}, warn() {}, error() {}, debug() {}};

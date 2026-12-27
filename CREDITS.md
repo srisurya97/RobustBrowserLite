@@ -2,6 +2,7 @@
 | | License | For |
 |---|---|---|
 | [QuickJS-ng](https://github.com/quickjs-ng/quickjs) | MIT | JavaScript |
+| [wasm3](https://github.com/wasm3/wasm3) | MIT | WebAssembly |
 | [LinkeDOM](https://github.com/WebReflection/linkedom) | ISC | reading HTML into elements |
 | [core-js](https://github.com/zloirock/core-js) | MIT | web addresses |
 | [curl](https://curl.se) | curl | the network |

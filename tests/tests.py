@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests of the three parts, alone and together, with a small server of their own. No outside network needed."""
-import ctypes, hashlib, http.server, random, zlib, importlib.util, os, shutil, socket, struct, subprocess, sys, tempfile, threading, time
+import base64, ctypes, hashlib, http.server, random, zlib, importlib.util, os, shutil, socket, struct, subprocess, sys, tempfile, threading, time
 HERE = os.path.dirname(os.path.abspath(__file__)); OUT = os.path.join(HERE, '..', 'out')
 spec = importlib.util.spec_from_file_location('host', os.path.join(HERE, '..', 'tools', 'host.py')); host = importlib.util.module_from_spec(spec); spec.loader.exec_module(host)
 NAMES = ['END', 'TITLE', 'BLOCK', 'TEXT', 'LINK', 'LINK_END', 'ANCHOR', 'FOLD', 'FOLD_END', 'BUTTON', 'CHECK', 'FIELD', 'IMAGE']
@@ -19,11 +19,11 @@ def rec(ty, i=0, s=b'', a=0): return struct.pack('<BBHIII', ty, a, 0, i, len(s),
 
 class Part:
     """one of the programs, spoken to in records"""
-    def __init__(self, *cmd):
-        self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE); self.got = []; self.c = threading.Condition(); self.err = b''; self.over = False
+    def __init__(self, *cmd, log=subprocess.PIPE):
+        self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log); self.got = []; self.c = threading.Condition(); self.err = b''; self.over = False
         threading.Thread(target=self.read, daemon=True).start(); threading.Thread(target=self.errs, daemon=True).start()
     def errs(self):
-        for l in self.p.stderr: self.err += l
+        for l in self.p.stderr or (): self.err += l
     def read(self):
         while len(h := self.p.stdout.read(16)) == 16:
             ty, a, b, i, n, _ = struct.unpack('<BBHIII', h); s = self.p.stdout.read(n)
@@ -44,8 +44,8 @@ class Part:
 
 class Page(Part):
     """rbl-page with one page; web: address -> what the network would bring"""
-    def __init__(self, html, url='https://site.example/dir/page', web={}, t=40):
-        super().__init__(OUT + '/rbl-page'); self.web = web; self.asked = []
+    def __init__(self, html, url='https://site.example/dir/page', web={}, t=40, **k):
+        super().__init__(OUT + '/rbl-page', **k); self.web = web; self.asked = []
         self.say(OPEN, 0, url.encode() + b'\n' + (html if isinstance(html, bytes) else html.encode())); self.wait(lambda: any(x[:2] == (BUSY, 0) for x in self.got), t)
     def came(self, ty, i, s):
         if ty == FETCH:
@@ -70,6 +70,9 @@ def page(html, **k):
     p = Page(html, **k); d = p.docs(); p.close(); return p, d[-1] if d else []
 
 
+with tempfile.TemporaryFile() as f: p = Page('<p id=a>one<script>console.error("no"); document.getElementById("a").textContent = "two"</script>', log=f); ok('a message for a log file does not end the page', p.shows('two'), (p.p.poll(), p.text(), f.seek(0), f.read())); p.close()
+
+
 def net(url, *args, script=False, first=None):
     n = Part(OUT + '/rbl-net', '--ca', OUT + '/cert.pem', *args)
     if first: n.say(GET, 1, f'GET\n{first}\n\n'.encode()); n.wait(lambda: n.got, 40); n.got.clear()
@@ -78,6 +81,7 @@ def net(url, *args, script=False, first=None):
     return f + [''] * 5, body
 
 
+WASM = 'AGFzbQEAAAABQAxgAABgBH9+fXwBfGAAAn9/YAJ/fwF/YAF+AX5gAX8BfGAAAX9gAX8Bf2ACf28AYAFvAW9gA39/fwF/YAF/AX4CJgQDZW52AmNiAAEDZW52A3R3bwACA2VudgFrA38AA2VudgFnA34BAxMSAwQFAgYABwcAAwcACAkKCwcHBAcCcAAEbwACBQQBAQEFBgYBfwFBBwsHkgEVBm1lbW9yeQIABXRhYmxlAQAEcmVmcwEBBWNvdW50AwIDYWRkAAIDYmlnAAMEYmFjawAEBHN3YXAABQFrAAYEYnVtcAAHBGdyb3cACARsb2FkAAkEdHJhcAAKA2RpdgALBGRlZXAADAdmb3JldmVyAA0Ea2VlcAAOBHNhbWUADwN2aWEAEANzdW0AEQNmaWIAEgkHAQBBAQsBAgrCARIHACAAIAFqCwcAIABCA34LFgAgAEJ7QwAAAD9EAAAAAAAAAkAQAAsEABABCwQAIwALCQAjAUIBfCQBCwYAIABAAAsHACAALQAACwMAAAsHACAAIAFtCwkAIAAQDEEBagsHAANADAALCwgAIAAgASYBCwQAIAALCwAgASACIAARAwALGgEBfgNAIAEgAK18IQEgAEEBayIADQALIAELBgAgABATCxwAIABBAkgEfyAABSAAQQFrEBMgAEECaxATagsLCwsBAEEICwVoZWxsbw=='   # tests/wasm.wat
 DATA = bytes(range(256)) * 4096 * 6; SHA = hashlib.sha256(DATA).hexdigest()   # 6 MiB
 class S(http.server.BaseHTTPRequestHandler):
     tag = '"one"'; cut = 0; slow = 0; ranges = []
@@ -111,6 +115,8 @@ class S(http.server.BaseHTTPRequestHandler):
         elif self.path == '/form': b = b'<title>form</title><form action="/take?x=1" method=post><input name=q value=one><input type=hidden name=h value="2 3"><button name=b value=go>send</button></form>'
         elif self.path == '/js': b = b'<title>js</title><p id=p>no<script>fetch("/data").then(r=>r.json()).then(j=>{document.title=j.t})</script>'
         elif self.path == '/data': t = 'application/json'; b = b'{"t":"from the script"}'
+        elif self.path == '/wasm': b = b'<title>wasm</title><p>no<script>const env={cb:()=>1,two:()=>[1,2],k:33,g:new WebAssembly.Global({value:"i64",mutable:true})};WebAssembly.instantiateStreaming(fetch("/m.wasm"),{env}).then(r=>{document.title="wasm says "+r.instance.exports.add(40,2)},e=>{document.title=e.message})</script>'
+        elif self.path == '/m.wasm': t = 'application/wasm'; b = base64.b64decode(WASM)
         elif self.path == '/busy': b = b'<title>busy</title><p>here<script>setTimeout(()=>{for(;;);},300)</script>'
         elif self.path == '/eater': b = b'<title>eater</title><p>here<script>setTimeout(()=>{const a=[];for(;;)a.push(new Array(9999).fill(a.length))},300)</script>'
         elif self.path == '/latin': t = 'text/html; charset=iso-8859-1'; b = b'<title>caf\xe9</title><p>\x93caf\xe9\x94'
@@ -181,6 +187,23 @@ p.say(TYPE, p.find('FIELD', 'q'), 'a b&c=é'.encode()); ok('a form is sent as br
 ok('no script errors', not p.err, p.err); p.close(); ok('ends when the view goes', p.p.returncode == 0)
 p = Page('<p id=p>a</p><script src="/one.js"></script><script type=module>import {x} from "./two.js"; const r = await fetch("/data"); document.getElementById("p").textContent += x + await r.text() + new TextDecoder().decode(new TextEncoder().encode("é😀")).length</script>', web={'https://site.example/one.js': 'document.getElementById("p").textContent += "b"', 'https://site.example/dir/two.js': 'export const x = "c"', 'https://site.example/data': 'd'})
 ok('scripts from outside, modules, fetch, text codes', p.shows('abcd3'), (p.text(), p.asked, p.err)); p.close()
+p = Page("""<p id=p>-</p><script>
+const out = [], say = f => { let r; try { r = f(); } catch (e) { r = e.name; } out.push(typeof r === 'bigint' ? r + 'n' : String(r)); };
+const A = Uint8Array.from(atob('""" + WASM + """'), c => c.charCodeAt(0)), g = new WebAssembly.Global({value: 'i64', mutable: true}, 10n);
+let E, b; const env = {cb: n => { if (n === 1) E.grow(1); if (n === 2) throw new TypeError('mine'); return n === 3 ? E.add(20, 3) + E.back(0) : 4.5; }, two: () => [1, 2], k: 33, g};
+say(() => typeof WebAssembly); say(() => [WebAssembly.validate(A), WebAssembly.validate(A.slice(0, 200))]);
+say(() => new WebAssembly.Module(new Uint8Array(9))); say(() => new WebAssembly.Instance(new WebAssembly.Module(A), {env: {}}));
+E = new WebAssembly.Instance(new WebAssembly.Module(A), {env}).exports; b = E.memory.buffer;
+say(() => E.add(40, 2)); say(() => E.big(-7n)); say(() => E.swap()); say(() => (E.bump(), g.value)); say(() => new TextDecoder().decode(new Uint8Array(b, 8, 5)));
+say(() => b.transfer()); say(() => [E.back(1), b.byteLength, E.memory.buffer.byteLength, E.load(8)]); say(() => E.back(2)); say(() => E.back(3));
+say(() => E.trap()); say(() => E.load(1e8)); say(() => E.deep(1)); say(() => E.via(1, 5, 6)); say(() => { const o = {}; E.keep(0, o); return E.refs.get(0) === o; });
+say(() => new WebAssembly.Memory({initial: 60000})); say(() => E.sum(100000));
+document.getElementById('p').textContent = out.join(' ');
+setTimeout(() => { try { E.forever(); } catch { document.getElementById('p').textContent = 'caught'; } }, 500); setTimeout(() => { document.getElementById('p').textContent = 'alive ' + E.add(1, 2); }, 600);
+</script>""")
+WANT = 'object true,false CompileError LinkError 42 -21n 1,2 11n hello TypeError 4.5,0,131072,104 TypeError 27.5 RuntimeError RuntimeError RangeError 11 true RangeError 5000050000n'
+ok('WebAssembly: calls both ways, memory, tables, errors, limits', p.shows(WANT), p.text() + p.err.decode()[-300:])
+time.sleep(1); p.say(TAP, 0); ok('a module that never ends is stopped, the page goes on', p.shows('alive 3', 40), p.text()); p.close()
 p = Page("""<p id=p></p><script>const l = [typeof std, typeof os, typeof __host, typeof require, typeof process, typeof bjson]; localStorage.a = 1; l.push(localStorage.a, document.cookie = 'a=b');
 for (const u of ['https://bank.example/', 'file:///x', '//other.example/']) try { history.pushState(0, '', u); l.push('moved'); } catch { l.push('kept'); } document.getElementById('p').textContent = l</script>""")
 ok('nothing of the system in reach, no foreign address shown', p.shows('undefined,undefined,undefined,undefined,undefined,undefined,1,a=b,kept,kept,kept') and not [x for x in p.got if x[0] == URL], (p.text(), p.err)); p.close()
@@ -307,6 +330,7 @@ for name, u in (('no results', '/search?hl=en&q=line%C3%A4+os%26x&sa=1'), ('robo
     v.settle(); time.sleep(3); tap(300, 1120); v.wait(lambda: len(v.asks) > n, 5); ok('a search Google refuses goes on elsewhere: ' + name, there and v.asks[-1].startswith('https://search.brave.com/search?q=line%C3%A4+os%26x'), (v.title, v.asks[-1:]))
 v.say('go ' + G + '/search?q=plain'); ok('one it answers is shown', v.wait(lambda: v.title == 'results', 10), v.title)
 v.say('go ' + AT + '/js'); ok('a page with a script, all together', v.wait(lambda: v.title == 'from the script', 10), v.title)
+v.say('go ' + AT + '/wasm'); ok('a WebAssembly module from the network, all together', v.wait(lambda: v.title == 'wasm says 42', 10), v.title)
 v.say('go ' + AT + '/form'); v.wait(lambda: v.title == 'form', 10); v.settle(); tap(300, 148); ok('a tapped field asks for the keyboard', v.wait(lambda: v.edits, 5) and v.edits[-1].endswith(' one'), v.edits)
 v.say(f'type {v.edits[-1].split()[0]} zwei' if v.edits else 'x'); ok('a form that posts', v.wait(lambda: v.title == 'sent', 10) and S.sent == ['q=zwei&h=2+3&b=go'] and '/take?x=1' in S.seen, (v.title, S.sent))
 v.say('go ' + AT + '/second'); v.wait(lambda: v.title == 'second', 10); ok('no cookies', not S.cookies, S.cookies)

@@ -19,6 +19,11 @@ QuickJS runs them, LinkeDOM holds the elements; `src/page/window.js`, `events.js
 browser: events, timers, fetch, forms, modules. A page that changes sends a new document, and nothing when it looks the same.
 Taps and typed words come in as the number of the element. If a page does not answer a tapped link within 2.5 s, the link opens anyway.
 
+wasm3 runs WebAssembly: `wasm.c` ties it to QuickJS, `wasm.js` makes the names scripts know. It interprets and makes no machine code, so
+the kernel's lock on `rbl-page` is the same with it. Every function of a module is checked before any of it runs. A script cannot
+transfer a module's memory away, and when a module moves its memory, the ArrayBuffers of the old place are emptied before a script runs
+again. An instance stays until the page is left. Not there: SIMD, threads and shared memories, 64-bit memories, exception tags given by a script.
+
 A page from outside cannot ask for addresses in the network at home, and none can ask for the device's own ports. The address line
 only changes to addresses of the same site. One site's scripts can read other sites' public pages: without cookies they
 see only what everybody sees.
@@ -87,6 +92,7 @@ names its main part, what stands before and after it is folded into "menu" and "
 |---|---|
 | a page | 8 MiB of HTML |
 | its program | 60 % of the free memory, between 256 MiB and 1 GiB; 20 s of processor time for one script |
+| WebAssembly | its memories: half of what the program may use; the same 20 s |
 | a picture | 8 MiB, 20,000 points a side; smaller than 40 points: its words |
 | its timers | rest when nobody touched the page for a minute |
 | an address | 10 redirects, 15 s to connect, ends after 20 s without data |

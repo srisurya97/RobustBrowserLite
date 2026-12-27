@@ -34,7 +34,7 @@ host.on = {
         start().catch(P.report).then(function wait() { P.waiting() ? setTimeout(wait, 100) : end(); });
         setTimeout(end, 30000);
     },
-    reply(id, s) { P.answer(id, s); stale = true; },
+    reply(id, s, b) { P.answer(id, s, b); stale = true; },
     tap(id) {
         const e = P.byId(id); if (!e) return;
         if (e.localName === 'select') { P.opened.has(e) ? P.opened.delete(e) : P.opened.add(e); }

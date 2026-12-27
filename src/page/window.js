@@ -4,6 +4,7 @@ import {aliases} from './node_modules/css-select/dist/pseudo-selectors/aliases.j
 import {pseudos} from './node_modules/css-select/dist/pseudo-selectors/pseudos.js';
 import {parseHTML} from 'linkedom';
 import {add, remove, send, listens, kinds, Target, onError, current} from './events.js';
+import {webassembly} from './wasm.js';
 
 const {Event, ProgressEvent, MouseEvent} = kinds;
 export const W = globalThis;
@@ -52,11 +53,11 @@ export const setup = (host, href, html) => {
     // ---- the network ----
     const waiting = new Map(); let nextFetch = 1;
     const ask = (method, url, headers, body, done) => { const id = nextFetch++; waiting.set(id, done); host.fetch(id, [method, url, ...headers].join('\n') + '\n\n' + (body ?? '')); return id; };
-    const answer = (id, s) => {
+    const answer = (id, s, b) => {
         const done = waiting.get(id); if (!done) return;
         waiting.delete(id);
-        const cut = s.indexOf('\n\n'), h = (cut < 0 ? s : s.slice(0, cut)).split('\n');
-        done({status: +h[0], url: h[1] === '-' ? '' : h[1], error: h[4] === '-' ? '' : h[4], headers: h.slice(5), body: cut < 0 ? '' : s.slice(cut + 2)});
+        const h = s.split('\n'); let t;
+        done({status: +h[0], url: h[1] === '-' ? '' : h[1], error: h[4] === '-' ? '' : h[4], headers: h.slice(5), bytes: b, get body() { return t ??= host.text(b); }});
     };
     const full = u => new URL(String(u?.url ?? u), document.baseURI).href;
     class Headers {
@@ -86,25 +87,30 @@ export const setup = (host, href, html) => {
         if (b instanceof ArrayBuffer || ArrayBuffer.isView(b)) return new TextDecoder().decode(b);
         return String(b);
     };
+    // what a body holds: text as it is, everything else as the bytes it is
+    const bytesOf = x => x instanceof ArrayBuffer ? x.slice(0) : ArrayBuffer.isView(x) ? new Uint8Array(x.buffer, x.byteOffset, x.byteLength).slice().buffer : new TextEncoder().encode(x).buffer;
+    const hold = (b, h) => b instanceof ArrayBuffer || ArrayBuffer.isView(b) ? bytesOf(b) : b instanceof Blob ? b.raw : bodyOf(b, h);
+    const binary = s => { const a = new Uint8Array(s.length); for (let i = 0; i < a.length; i++) a[i] = s.charCodeAt(i); return a; };
     class Body {
-        constructor(s) { this.s = s ?? ''; this.bodyUsed = false; }
+        constructor(s) { this.raw = s ?? ''; this.bodyUsed = false; }
+        get s() { return typeof this.raw === 'string' ? this.raw : host.text(this.raw); }
         async text() { this.bodyUsed = true; return this.s; } async json() { this.bodyUsed = true; return JSON.parse(this.s); }
-        async arrayBuffer() { return new TextEncoder().encode(this.s).buffer; } async blob() { return new Blob([this.s], {type: this.headers.get('content-type') ?? ''}); }
+        async arrayBuffer() { this.bodyUsed = true; return bytesOf(this.raw); } async blob() { return new Blob([this.raw], {type: this.headers.get('content-type') ?? ''}); }
         async formData() { const f = new FormData(); new URLSearchParams(this.s).forEach((v, k) => f.append(k, v)); return f; }
     }
     class Request extends Body { constructor(u, o = {}) { const h = new Headers(o.headers ?? u?.headers); super(bodyOf(o.body, h) ?? u?.s); this.url = full(u); this.method = (o.method ?? u?.method ?? 'GET').toUpperCase(); this.headers = h; this.signal = o.signal ?? u?.signal ?? null; } clone() { return new Request(this); } }
     class Response extends Body {
-        constructor(b, o = {}) { const h = new Headers(o.headers); super(bodyOf(b, h)); this.status = o.status ?? 200; this.statusText = o.statusText ?? ''; this.ok = this.status >= 200 && this.status < 300; this.headers = h; this.url = ''; this.redirected = false; this.type = 'basic'; }
-        clone() { const r = new Response(this.s, this); r.url = this.url; return r; }
+        constructor(b, o = {}) { const h = new Headers(o.headers); super(hold(b, h)); this.status = o.status ?? 200; this.statusText = o.statusText ?? ''; this.ok = this.status >= 200 && this.status < 300; this.headers = h; this.url = ''; this.redirected = false; this.type = 'basic'; }
+        clone() { const r = new Response(this.raw, this); r.url = this.url; return r; }
         static json(v, o) { return new Response(JSON.stringify(v), o); } static error() { return new Response('', {status: 0}); }
     }
     const headerLines = h => [...h].filter(([k]) => !/^(cookie|host|origin|referer|user-agent|content-length|connection|transfer-encoding|proxy-.*|sec-.*)$/.test(k)).map(([k, v]) => `${k}: ${String(v).replace(/[\r\n]/g, ' ')}`);
-    const respond = (r, u) => { const x = new Response(r.body, {status: r.status, headers: r.headers.map(l => { const i = l.indexOf(':'); return [l.slice(0, i), l.slice(i + 1).trim()]; })}); x.url = r.url || u; x.redirected = !!r.url && r.url !== u; return x; };
+    const respond = (r, u) => { const x = new Response(null, {status: r.status, headers: r.headers.map(l => { const i = l.indexOf(':'); return [l.slice(0, i), l.slice(i + 1).trim()]; })}); x.raw = r.bytes; x.url = r.url || u; x.redirected = !!r.url && r.url !== u; return x; };
     const fetch = (u, o) => new Promise((yes, no) => {
         const q = new Request(u, o), stop = () => no(q.signal.reason ?? new DOMException('stopped', 'AbortError'));
         if (q.signal?.aborted) return stop();
         q.signal?.addEventListener('abort', stop);
-        if (q.url.startsWith('data:')) { const i = q.url.indexOf(','); return yes(new Response(/;base64$/.test(q.url.slice(0, i)) ? atob(q.url.slice(i + 1)) : decodeURIComponent(q.url.slice(i + 1)))); }
+        if (q.url.startsWith('data:')) { const i = q.url.indexOf(','); const kind = q.url.slice(5, i), b = decodeURIComponent(q.url.slice(i + 1)); return yes(new Response(/;base64$/.test(kind) ? binary(atob(b)) : b, {headers: {'content-type': kind.replace(/;base64$/, '') || 'text/plain'}})); }
         ask(q.method, q.url, headerLines(q.headers), q.s, r => r.error ? no(new TypeError('network: ' + r.error)) : yes(respond(r, q.url)));
     });
     class XMLHttpRequest extends Target {
@@ -116,16 +122,25 @@ export const setup = (host, href, html) => {
             b = bodyOf(b, this.#h);
             ask(this.method, this.address, headerLines(this.#h), b, r => {
                 if (this.#dead) return;
-                const x = respond(r, this.address); this.#r = x.headers; this.status = r.error ? 0 : r.status; this.responseURL = x.url; this.responseText = r.body;
-                try { this.response = this.responseType === 'json' ? JSON.parse(r.body) : this.responseType === 'arraybuffer' ? new TextEncoder().encode(r.body).buffer : this.responseType === 'document' ? new DOMParser().parseFromString(r.body, 'text/html') : r.body; } catch { this.response = null; }
+                const x = respond(r, this.address); this.#r = x.headers; this.status = r.error ? 0 : r.status; this.responseURL = x.url; this.responseText = this.responseType === 'arraybuffer' || this.responseType === 'blob' ? '' : r.body;
+                try { this.response = this.responseType === 'json' ? JSON.parse(r.body) : this.responseType === 'arraybuffer' ? r.bytes : this.responseType === 'blob' ? new Blob([r.bytes], {type: x.headers.get('content-type') ?? ''}) : this.responseType === 'document' ? new DOMParser().parseFromString(r.body, 'text/html') : r.body; } catch { this.response = null; }
                 this.#to(2); this.#to(3); this.#to(4);
-                const p = {loaded: r.body.length, total: r.body.length, lengthComputable: true};
+                const p = {loaded: r.bytes.byteLength, total: r.bytes.byteLength, lengthComputable: true};
                 this.dispatchEvent(new ProgressEvent(r.error ? 'error' : 'load', p)); this.dispatchEvent(new ProgressEvent('loadend', p));
             });
         }
     }
     Object.assign(XMLHttpRequest, {UNSENT: 0, OPENED: 1, HEADERS_RECEIVED: 2, LOADING: 3, DONE: 4});
-    class Blob { constructor(l = [], o = {}) { this.s = l.map(x => x instanceof Blob ? x.s : typeof x === 'string' ? x : x instanceof ArrayBuffer || ArrayBuffer.isView(x) ? new TextDecoder().decode(x) : String(x)).join(''); this.type = o.type ?? ''; this.size = new TextEncoder().encode(this.s).length; } async text() { return this.s; } async arrayBuffer() { return new TextEncoder().encode(this.s).buffer; } slice(a, b, t) { return new Blob([this.s.slice(a, b)], {type: t}); } }
+    class Blob {
+        constructor(l = [], o = {}) {
+            const p = l.map(x => x instanceof Blob ? x.raw : x instanceof ArrayBuffer || ArrayBuffer.isView(x) ? bytesOf(x) : String(x));
+            if (p.every(x => typeof x === 'string')) { this.raw = p.join(''); this.size = new TextEncoder().encode(this.raw).length; }
+            else { const b = p.map(x => new Uint8Array(typeof x === 'string' ? bytesOf(x) : x)), a = new Uint8Array(b.reduce((n, x) => n + x.length, 0)); let n = 0; for (const x of b) { a.set(x, n); n += x.length; } this.raw = a.buffer; this.size = n; }
+            this.type = o.type ?? '';
+        }
+        get s() { return typeof this.raw === 'string' ? this.raw : host.text(this.raw); }
+        async text() { return this.s; } async arrayBuffer() { return bytesOf(this.raw); } slice(a, b, t) { return new Blob([bytesOf(this.raw).slice(a, b)], {type: t}); }
+    }
     class File extends Blob { constructor(l, n, o) { super(l, o); this.name = n; this.lastModified = 0; } }
     class AbortSignal extends Target { aborted = false; reason = undefined; throwIfAborted() { if (this.aborted) throw this.reason; } static timeout(ms) { const c = new AbortController(); timer(() => c.abort(new DOMException('too late', 'TimeoutError')), ms, []); return c.signal; } static abort(r) { const c = new AbortController(); c.abort(r); return c.signal; } static any(l) { const c = new AbortController(); for (const s of l) s.aborted ? c.abort(s.reason) : s.addEventListener('abort', () => c.abort(s.reason)); return c.signal; } }
     class AbortController { signal = new AbortSignal(); abort(r) { if (this.signal.aborted) return; this.signal.aborted = true; this.signal.reason = r ?? new DOMException('stopped', 'AbortError'); this.signal.dispatchEvent(new Event('abort')); } }
@@ -273,6 +288,7 @@ export const setup = (host, href, html) => {
     for (const n of 'a abbr article aside audio base body br button canvas data details dialog div dl fieldset form h1 head hr html iframe img input label legend li link main map meta object ol option p picture pre progress script select slot source span style table template textarea time title track ul video'.split(' ')) { const e = create(n), c = {a: 'Anchor', br: 'BR', div: 'Div', dl: 'DList', h1: 'Heading', hr: 'HR', iframe: 'IFrame', img: 'Image', li: 'LI', ol: 'OList', p: 'Paragraph', textarea: 'TextArea', ul: 'UList', fieldset: 'FieldSet'}[n] ?? n[0].toUpperCase() + n.slice(1); if (!W[`HTML${c}Element`]) W[`HTML${c}Element`] = e.constructor; }
     const stub = name => ({[name]: class extends Target { constructor() { super(); throw new Error(name + ' is not here'); } }})[name];
     const names = {...kinds, window: W, self: W, top: W, parent: W, frames: W, document, location, history, navigator: nav, fetch, Headers, Request, Response, FormData, XMLHttpRequest, Blob, File, AbortController, AbortSignal, EventTarget: Target, DOMParser, MessageChannel, Image, Option: class { constructor(t, v) { const o = document.createElement('option'); o.textContent = t ?? ''; if (v != null) o.setAttribute('value', v); return o; } },
+        WebAssembly: webassembly(host.wasm),
         CSSStyleSheet: class { cssRules = []; insertRule(r, i = 0) { this.cssRules.splice(i, 0, {cssText: r}); return i; } deleteRule(i) { this.cssRules.splice(i, 1); } replaceSync() {} async replace() { return this; } },
         localStorage: store(), sessionStorage: store(), Storage: class {}, IntersectionObserver: Watcher, ResizeObserver: Watcher, PerformanceObserver: Silent, ReportingObserver: Silent, Worker: stub('Worker'), SharedWorker: stub('SharedWorker'), WebSocket: stub('WebSocket'), EventSource: stub('EventSource'), BroadcastChannel: class extends Target { postMessage() {} close() {} },
         setTimeout: (f, ms, ...a) => timer(f, ms, a, false), setInterval: (f, ms, ...a) => timer(f, ms, a, true), clearTimeout: stopTimer, clearInterval: stopTimer, setImmediate: (f, ...a) => timer(f, 0, a, false),

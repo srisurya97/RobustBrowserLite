@@ -41,6 +41,32 @@ tests/run.sh          the tests
 ## How it works
 Three programs, so that a site's code never meets the network, the files or the screen, and the kernel ends the one that tries: [docs/DESIGN.md](docs/DESIGN.md).
 
+## Made by others
+Everything from other projects that is in the browser, and the version used:
+
+| | Version | License | For |
+|---|---|---|---|
+| [QuickJS-ng](https://github.com/quickjs-ng/quickjs) | 0.19.0 | MIT | JavaScript |
+| [wasm3](https://github.com/wasm3/wasm3) | 0.9.2, commit [28ecb9a](https://github.com/wasm3/wasm3/commit/28ecb9af6d2040e474a70f7cb7f43666740141fb) | MIT | WebAssembly; one change, made by `build/inside.sh`: its loops ask whether a script has had its time |
+| [LinkeDOM](https://github.com/WebReflection/linkedom) | 0.18.15 | ISC | reading HTML into elements; one change, made by `build/inside.sh`: no list of listeners for every element |
+| [core-js](https://github.com/zloirock/core-js) | 3.52.0 | MIT | web addresses |
+| [LVGL](https://github.com/lvgl/lvgl) | 9.6.0 | MIT | drawing |
+| [curl](https://curl.se) | 8.24.0 | curl | the network |
+| [Mozilla's certificates](https://curl.se/docs/caextract.html) | 2026-12-03 | MPL-2.0 | whom to trust |
+| [Mbed TLS](https://github.com/Mbed-TLS/mbedtls) | 3.6.8 | Apache-2.0 or GPL-2.0-or-later | secure connections |
+| [zlib](https://zlib.net) | 1.4 | zlib | packed pages |
+| [libjpeg-turbo](https://libjpeg-turbo.org) | 3.1.0 | IJG and BSD-3-Clause | JPEG pictures |
+| [libpng](http://www.libpng.org) | 1.6.59 | libpng | PNG pictures |
+| [libwebp](https://chromium.googlesource.com/webm/libwebp) | 1.5.0 | BSD-3-Clause | WebP pictures |
+| [musl](https://musl.libc.org) | 1.2.5 | MIT | the C library |
+| Roboto, Roboto Mono | as in [RobustBoot](https://github.com/srisurya97/RobustBoot) | Apache-2.0 | letters |
+
+LinkeDOM brings its own helpers: boolbase, css-select, css-what, cssomnom, dom-serializer, domelementtype, domhandler, domutils, entities,
+htmlparser2, nth-check and uhyphen, in the versions of [package-lock.json](src/page/package-lock.json).
+
+[versions.lock](versions.lock) and package-lock.json hold the address and checksum of every download. Mbed TLS, zlib, the picture
+libraries and musl are Alpine Linux 3.22's packages; the versions above are those of the present build. The licenses' texts are in [licenses](licenses).
+
 ## What it will not do
 Signing in (it keeps no cookies), video, moving or drawn pictures (GIF, SVG: their words are shown instead), large web apps, sites that check for robots, the exact design of a page. Its letters are Latin ones: other scripts show as boxes.
 

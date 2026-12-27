@@ -18,7 +18,7 @@ export function scripts(host, P) {
         return /^([./]|[a-z]+:)/i.test(name) ? full(name, /^https?:/.test(from) ? from.split('#')[0] : base()) : null;
     };
     host.have = url => { const t = get(url); return t instanceof Promise ? true : t; };   // its text, true: on the way, null: it did not come
-    host.early = (id, s) => waiting.has(id) && (P.answer(id, s), true);
+    host.early = (id, s, b) => waiting.has(id) && (P.answer(id, s, b), true);
     const kind = s => { const t = (s.getAttribute('type') ?? '').trim().toLowerCase(); return t === 'module' ? 'module' : !t || /^(text|application)\/(x-)?(java|ecma)script$/.test(t) ? 'classic' : t === 'importmap' ? 'map' : null; };
     async function run(s) {
         if (done.has(s)) return;

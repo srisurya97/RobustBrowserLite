@@ -20,6 +20,16 @@ if [ ! -f $Q/b/ok ]; then
     cmake -S $Q -B $Q/b -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS="$CF" >/dev/null
     cmake --build $Q/b -j$J --target qjs qjsc >$Q/log 2>&1 || { tail $Q/log; exit 1; }; touch $Q/b/ok
 fi
+# ---- WebAssembly: wasm3, which only interprets. Without what needs the system (files, signals for its memories, WASI) and what no
+# page may use here. It must ask now and then whether a script has had its time (wasm.c): its loops do not by themselves ----
+unpack wasm3; M=$D/source; O=$W/wasm3-$V-2
+MF="-I$M -Dd_m3HasPosixHost=0 -Dd_m3GuardedMemory=0 -Dd_m3HasGasMetering=0 -Dd_m3HasTypedRefs=0 -Dd_m3HasAtomics=0 -Dd_m3HasWideArithmetic=0 -Dd_m3VerboseErrorMessages=0 -Dd_m3MaxNativeStack=3145728"
+if [ ! -f $O/ok ]; then
+    grep -q rbl_ $M/m3_exec.h || sed -i 's/^    } while (r == _pc);$/        extern uint32_t rbl_turns; extern M3Result rbl_stop (void);\n        if (r == _pc \&\& !(++rbl_turns \& 4095)) { m3ret_t stop = rbl_stop(); if (stop) return stop; }\n&/' $M/m3_exec.h
+    [ "$(grep -c rbl_ $M/m3_exec.h)" = 2 ]
+    mkdir -p $O; for f in $M/m3_*.c; do case $f in *wasi*|*tracer*|*libc*|*snapshot*) ;; *m3_core.c) echo "-Dm3_Yield=m3_Yield_own $f";; *) echo "$f";; esac; done |
+        (cd $O && xargs -P$J -I{} sh -c "gcc $CF $MF -O2 -w -c {}"); touch $O/ok
+fi
 P=$W/page; mkdir -p $P; cp $S/src/page/*.js $S/src/page/package*.json $P/
 (cd $P && npm ci --silent --no-audit --no-fund
  # every node would get a list for its listeners, a third of a page's memory; events.js keeps its own, only where there are some
@@ -27,9 +37,10 @@ P=$W/page; mkdir -p $P; cp $S/src/page/*.js $S/src/page/package*.json $P/
  npx esbuild start.js --bundle ${RBL_DEBUG:---minify} --format=iife --target=es2022 --alias:canvas=./canvas.js --log-level=error --outfile=page.js)
 $Q/b/qjsc -C ${STRIP--ss} -N qjsc_page -o $P/page_js.c $P/page.js
 gcc $CF -Os $WARN -I$Q -D_GNU_SOURCE -c $S/src/page/main.c -o $P/main.o
+gcc $CF -Os $WARN -isystem $M ${MF#* } -I$Q -D_GNU_SOURCE -c $S/src/page/wasm.c -o $P/wasm.o
 gcc $CF -O2 $WARN -Wno-clobbered -D_GNU_SOURCE -c $S/src/page/picture.c -o $P/picture.o
 gcc $CF -Os -c $P/page_js.c -I$Q -o $P/page_js.o
-gcc $LD -o $OUT/rbl-page $P/main.o $P/page_js.o $P/picture.o $Q/b/libqjs.a -ljpeg -lpng -lwebpdecoder -lz -lm -lpthread
+gcc $LD -o $OUT/rbl-page $P/main.o $P/wasm.o $P/page_js.o $P/picture.o $O/*.o $Q/b/libqjs.a -ljpeg -lpng -lwebpdecoder -lz -lm -lpthread
 
 # ---- the network part ----
 unpack curl; C=$D

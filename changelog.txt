@@ -2,6 +2,12 @@ RobustBrowserLite: what changed, version by version, newest first.
 Dates are year-month-day.
 
 
+Next version
+------------
+- Pages can use WebAssembly (without SIMD and threads).
+- Repaired: a page that wrote an error message ended at once and stayed empty.
+
+
 0.1.1 (2026-12-27)
 ------------------
 - The first published version, an add-on for RobustBoot 0.7.1 or newer.
